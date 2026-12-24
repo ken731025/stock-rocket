@@ -1,5 +1,7 @@
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'gameover';
 
+export type GameMode = 'solo' | 'multi';
+
 export type DifficultyId = 'retail' | 'trader' | 'wallstreet';
 
 export type MarketEventType =
@@ -10,6 +12,10 @@ export type MarketEventType =
   | 'SQUEEZE';
 
 export type TrendDirection = 'up' | 'down';
+
+export type HitCause = 'top' | 'bottom' | 'obstacle_gate' | 'obstacle_mine' | null;
+
+export type ObstacleKind = 'CIRCUIT_BREAKER' | 'BEAR_MINE';
 
 export interface DifficultyPreset {
   id: DifficultyId;
@@ -22,6 +28,7 @@ export interface DifficultyPreset {
   widthShrinkPerSec: number;
   volatilityScale: number;
   scoreMultiplier: number;
+  enableObstacles: boolean;
 }
 
 export interface MarketEventMeta {
@@ -55,6 +62,24 @@ export interface TrackSample {
   slope: number;
 }
 
+export interface Obstacle {
+  id: number;
+  kind: ObstacleKind;
+  x: number;
+  // 熔斷雷射閘專用
+  side?: 'top' | 'bottom';
+  width: number;
+  length: number;
+  anchorY: number;
+  // 空頭黑天鵝地雷專用
+  baseY: number;
+  radius: number;
+  hitboxRadius: number;
+  patrolAmp: number;
+  patrolSpeed: number;
+  patrolPhase: number;
+}
+
 export interface TrailNode {
   x: number;
   y: number;
@@ -81,16 +106,75 @@ export interface PlayerState {
 
 export interface CollisionResult {
   collided: boolean;
-  hitSide: 'top' | 'bottom' | null;
+  hitCause: HitCause;
   normalizedOffset: number; // -1 (top edge) to +1 (bottom edge)
   dangerTop: number; // 0 ~ 1
   dangerBottom: number; // 0 ~ 1
   inAlphaZone: boolean;
 }
 
+export interface ScoreRecord {
+  id: string;
+  score: number;
+  difficulty: DifficultyId;
+  mode: GameMode;
+  playerName: string;
+  peakPrice: number;
+  finalPrice: number;
+  maxCombo: number;
+  elapsedSec: number;
+  hitReason: string;
+  playedAtIso: string;
+}
+
+export interface RoomMember {
+  id: string;
+  name: string;
+  color: string;
+  isHost: boolean;
+  alive: boolean;
+  score: number;
+  elapsedSec: number;
+  hitReason: string;
+}
+
+export interface RemotePlayerState {
+  id: string;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  vy: number;
+  angle: number;
+  targetAngle: number;
+  thrusting: boolean;
+  alive: boolean;
+  score: number;
+  elapsedSec: number;
+  hitReason: string;
+  trail: { x: number; y: number }[];
+}
+
+export type LobbyStatus = 'idle' | 'connecting' | 'in_room' | 'playing' | 'error';
+
+export interface RoomSnapshot {
+  status: LobbyStatus;
+  roomCode: string;
+  isHost: boolean;
+  selfId: string;
+  difficulty: DifficultyId;
+  members: RoomMember[];
+  errorMessage: string;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
+  mode: GameMode;
+  difficulty: DifficultyId;
   awaitingLaunch: boolean;
+  countdownSec: number | null;
   price: number;
   changePct: number;
   trend: TrendDirection;
@@ -103,8 +187,12 @@ export interface HudSnapshot {
   eventType: MarketEventType;
   peakPrice: number;
   maxCombo: number;
-  hitSide: 'top' | 'bottom' | null;
+  hitCause: HitCause;
+  hitReason: string;
   isNewRecord: boolean;
   bgmEnabled: boolean;
   sfxEnabled: boolean;
+  spectatingName: string | null;
+  liveStandings: RoomMember[];
+  isHost: boolean;
 }

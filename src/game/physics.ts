@@ -1,5 +1,6 @@
 import { GAME_CONFIG } from './config';
-import type { CollisionResult, PlayerState, TrackSample } from './types';
+import { getGateRect, getMineCurrentY } from './obstacles';
+import type { CollisionResult, HitCause, Obstacle, PlayerState, TrackSample } from './types';
 
 export function createInitialPlayer(): PlayerState {
   return {
@@ -21,8 +22,6 @@ export function createInitialPlayer(): PlayerState {
 
 /**
  * 更新火箭噴射與緩慢降落物理
- * - 按住噴氣：火箭點火向上加速（下墜中點火有額外拉升響應），受 maxUpSpeed 限制
- * - 放開按鍵：阻尼柔化向上慣性後，依溫和重力緩慢降落至 maxFallSpeed
  */
 export function stepPlayerPhysics(
   player: PlayerState,
@@ -42,7 +41,6 @@ export function stepPlayerPhysics(
       player.vy = -GAME_CONFIG.maxUpSpeed;
     }
   } else {
-    // 若仍在向上飛行時放開空白鍵，柔和削減剩餘上衝速度以提升微操精準度
     if (player.vy < 0) {
       player.vy *= Math.max(0, 1 - GAME_CONFIG.releaseUpDamping * dt);
     }
@@ -55,7 +53,6 @@ export function stepPlayerPhysics(
   player.x += scrollSpeed * dt;
   player.y += player.vy * dt;
 
-  // 依據飛行速度向量平滑調整角色姿態傾角
   const targetAngle = Math.max(
     -0.46,
     Math.min(0.42, Math.atan2(player.vy, Math.max(180, scrollSpeed)) * 0.85)
@@ -71,13 +68,13 @@ export function evaluateTrackCollision(
   sample: TrackSample
 ): CollisionResult {
   const usableHalf = Math.max(1, sample.halfWidth - player.hitboxRadius);
-  const offset = player.y - sample.centerY; // 負值偏上、正值偏下
+  const offset = player.y - sample.centerY;
   const normalizedOffset = offset / usableHalf;
 
   if (player.y - player.hitboxRadius <= sample.upperY) {
     return {
       collided: true,
-      hitSide: 'top',
+      hitCause: 'top',
       normalizedOffset: -1,
       dangerTop: 1,
       dangerBottom: 0,
@@ -88,7 +85,7 @@ export function evaluateTrackCollision(
   if (player.y + player.hitboxRadius >= sample.lowerY) {
     return {
       collided: true,
-      hitSide: 'bottom',
+      hitCause: 'bottom',
       normalizedOffset: 1,
       dangerTop: 0,
       dangerBottom: 1,
@@ -96,7 +93,6 @@ export function evaluateTrackCollision(
     };
   }
 
-  // 當偏移超過通道 55% 時開始顯示近邊警示光暈
   const dangerTop =
     normalizedOffset < -0.55 ? Math.min(1, (-normalizedOffset - 0.55) / 0.45) : 0;
   const dangerBottom =
@@ -107,12 +103,52 @@ export function evaluateTrackCollision(
 
   return {
     collided: false,
-    hitSide: null,
+    hitCause: null,
     normalizedOffset,
     dangerTop,
     dangerBottom,
     inAlphaZone,
   };
+}
+
+/**
+ * 檢查角色是否撞擊華爾街極限障礙物（熔斷雷射閘 / 空頭黑天鵝地雷）
+ */
+export function evaluateObstacleCollision(
+  player: PlayerState,
+  obstacles: readonly Obstacle[],
+  elapsedSec: number
+): HitCause {
+  // 採用稍微友善的碰撞半徑，避免極輕微擦邊造成挫敗感
+  const pr = Math.max(8, player.hitboxRadius - 1.5);
+
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    // 快速 X 軸篩檢跳過遠處障礙物
+    if (Math.abs(obs.x - player.x) > 48) continue;
+
+    if (obs.kind === 'CIRCUIT_BREAKER') {
+      const rect = getGateRect(obs);
+      // 圓心到軸對齊矩形的最近點距離檢測
+      const closestX = Math.max(rect.left, Math.min(player.x, rect.right));
+      const closestY = Math.max(rect.top, Math.min(player.y, rect.bottom));
+      const dx = player.x - closestX;
+      const dy = player.y - closestY;
+      if (dx * dx + dy * dy <= pr * pr) {
+        return 'obstacle_gate';
+      }
+    } else if (obs.kind === 'BEAR_MINE') {
+      const mineY = getMineCurrentY(obs, elapsedSec);
+      const dx = player.x - obs.x;
+      const dy = player.y - mineY;
+      const minDist = pr + obs.hitboxRadius;
+      if (dx * dx + dy * dy <= minDist * minDist) {
+        return 'obstacle_mine';
+      }
+    }
+  }
+
+  return null;
 }
 
 /**

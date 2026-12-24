@@ -1,4 +1,4 @@
-import type { DifficultyId, DifficultyPreset, MarketEventMeta, MarketEventType } from './types';
+import type { DifficultyId, DifficultyPreset, HitCause, MarketEventMeta, MarketEventType } from './types';
 
 export const GAME_CONFIG = {
   // 世界與股價座標轉換
@@ -24,6 +24,22 @@ export const GAME_CONFIG = {
   maxFeasibleSlopeRatio: 0.66, // 通道斜率最多佔火箭最大爬升/下降能力的 66%
   absoluteMinHalfWidth: 58,
   launchRunwayDistance: 540, // 開局平緩起飛段距離 (px)
+
+  // 華爾街極限障礙物參數（確保永遠留有可閃避安全縫隙）
+  obstacleSafeStartX: 960, // 開局安全起飛段內不生成障礙物
+  obstacleMinGapPx: 330,
+  obstacleStartGapMinPx: 410,
+  obstacleStartGapMaxPx: 570,
+  obstacleMinClearancePx: 76, // 雷射閘另一側至少保留 76px 淨空（> 角色直徑 3 倍）
+  obstacleGateWidthPx: 18,
+  obstacleMineRadiusPx: 14,
+  obstacleMineHitboxPx: 10.5,
+
+  // 多人連線設定
+  maxRoomPlayers: 6,
+  multiCountdownMs: 3000,
+  multiSyncIntervalMs: 50, // 20Hz 狀態廣播
+  playerPalette: ['#38bdf8', '#c084fc', '#fbbf24', '#fb923c', '#f472b6', '#2dd4bf'] as const,
 
   // 攝影機平滑跟隨
   cameraLookAheadPx: 145,
@@ -55,6 +71,10 @@ export const GAME_CONFIG = {
     dangerHatch: 'rgba(255, 51, 102, 0.08)',
     alphaGold: '#fbbf24',
     cyanAccent: '#38bdf8',
+    obstacleGateCore: '#ff2e88',
+    obstacleGateGlow: 'rgba(255, 46, 136, 0.65)',
+    obstacleMineCore: '#ff3b30',
+    obstacleMineAccent: '#fbbf24',
   },
 } as const;
 
@@ -70,6 +90,7 @@ export const DIFFICULTY_PRESETS: Record<DifficultyId, DifficultyPreset> = {
     widthShrinkPerSec: 0.45,
     volatilityScale: 0.82,
     scoreMultiplier: 0.85,
+    enableObstacles: false,
   },
   trader: {
     id: 'trader',
@@ -82,6 +103,7 @@ export const DIFFICULTY_PRESETS: Record<DifficultyId, DifficultyPreset> = {
     widthShrinkPerSec: 0.62,
     volatilityScale: 1.0,
     scoreMultiplier: 1.0,
+    enableObstacles: false,
   },
   wallstreet: {
     id: 'wallstreet',
@@ -89,11 +111,12 @@ export const DIFFICULTY_PRESETS: Record<DifficultyId, DifficultyPreset> = {
     baseScrollSpeed: 325,
     maxScrollSpeed: 490,
     speedRampPerSec: 2.7,
-    startHalfWidth: 98,
-    minHalfWidth: 68,
-    widthShrinkPerSec: 0.78,
-    volatilityScale: 1.18,
-    scoreMultiplier: 1.35,
+    startHalfWidth: 102,
+    minHalfWidth: 74,
+    widthShrinkPerSec: 0.65,
+    volatilityScale: 1.16,
+    scoreMultiplier: 1.5,
+    enableObstacles: true,
   },
 };
 
@@ -139,3 +162,18 @@ export const MARKET_EVENTS: Record<MarketEventType, MarketEventMeta> = {
     scoreBonus: 2.0,
   },
 };
+
+export function formatHitCauseReason(cause: HitCause): string {
+  switch (cause) {
+    case 'top':
+      return '追高爆倉！（撞擊通道上緣）';
+    case 'bottom':
+      return '斷頭墜毀！（撞擊通道下緣）';
+    case 'obstacle_gate':
+      return '觸發熔斷！（撞擊雷射閘）';
+    case 'obstacle_mine':
+      return '遭遇黑天鵝！（撞擊空頭地雷）';
+    default:
+      return '偏離軌跡・爆倉出局';
+  }
+}

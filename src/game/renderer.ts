@@ -1,15 +1,19 @@
 import { GAME_CONFIG } from './config';
+import { getGateRect, getMineCurrentY } from './obstacles';
 import type { Particle } from './particles';
-import type { PlayerState, TrackPoint, TrackSample } from './types';
+import type { Obstacle, PlayerState, RemotePlayerState, TrackPoint, TrackSample } from './types';
 
 export interface RenderContextState {
   width: number;
   height: number;
   timeSec: number;
+  elapsedSec: number;
   cameraX: number;
   cameraY: number;
   playerScreenX: number;
   points: readonly TrackPoint[];
+  obstacles: readonly Obstacle[];
+  remotePlayers: readonly RemotePlayerState[];
   player: PlayerState;
   currentSample: TrackSample;
   particles: readonly Particle[];
@@ -81,7 +85,15 @@ export class GameRenderer {
       this.drawStockLine(state, visiblePts, worldToScreenX, worldToScreenY);
     }
 
-    // 4. 飛行尾跡、粒子特效與揹火箭的角色
+    // 3.5 華爾街極限障礙物（熔斷雷射閘 & 空頭黑天鵝地雷）
+    if (state.obstacles.length > 0) {
+      this.drawObstacles(state, worldToScreenX, worldToScreenY);
+    }
+
+    // 4. 多人遠端朋友火箭、本地飛行尾跡、粒子特效與本地角色
+    if (state.remotePlayers.length > 0) {
+      this.drawRemotePlayers(state, worldToScreenX, worldToScreenY);
+    }
     this.drawPlayerTrail(state, worldToScreenX, worldToScreenY);
     this.drawParticles(state.particles, worldToScreenX, worldToScreenY);
 
@@ -476,6 +488,272 @@ export class GameRenderer {
     ctx.fill();
 
     ctx.restore();
+  }
+
+  /**
+   * 繪製華爾街極限難度專屬障礙物：熔斷雷射閘 + 空頭黑天鵝地雷
+   */
+  private drawObstacles(
+    state: RenderContextState,
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    const { width, timeSec, elapsedSec, obstacles } = state;
+
+    ctx.save();
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      const sx = toSX(obs.x);
+      if (sx < -60 || sx > width + 60) continue;
+
+      if (obs.kind === 'CIRCUIT_BREAKER') {
+        const rect = getGateRect(obs);
+        const topY = toSY(rect.top);
+        const botY = toSY(rect.bottom);
+        const beamH = Math.max(4, botY - topY);
+        const pulse = 0.75 + 0.25 * Math.sin(timeSec * 16 + obs.id);
+
+        // 外發光電漿霧
+        ctx.save();
+        ctx.shadowColor = GAME_CONFIG.colors.obstacleGateCore;
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = `rgba(255, 46, 136, ${0.28 + pulse * 0.16})`;
+        ctx.beginPath();
+        ctx.roundRect(sx - obs.width * 0.68, topY, obs.width * 1.36, beamH, 8);
+        ctx.fill();
+
+        // 雷射主體光柱
+        const grad = ctx.createLinearGradient(sx - obs.width * 0.5, 0, sx + obs.width * 0.5, 0);
+        grad.addColorStop(0, '#c026d3');
+        grad.addColorStop(0.5, '#ff2e88');
+        grad.addColorStop(1, '#c026d3');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(sx - obs.width * 0.45, topY, obs.width * 0.9, beamH, 6);
+        ctx.fill();
+
+        // 中心高壓白熾電弧
+        ctx.strokeStyle = 'rgba(255, 240, 248, 0.92)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        const steps = Math.max(4, Math.floor(beamH / 16));
+        for (let s = 0; s <= steps; s++) {
+          const py = topY + (beamH * s) / steps;
+          const jitter =
+            s === 0 || s === steps ? 0 : Math.sin(timeSec * 36 + obs.id * 3 + s * 2.1) * 3.2;
+          if (s === 0) ctx.moveTo(sx + jitter, py);
+          else ctx.lineTo(sx + jitter, py);
+        }
+        ctx.stroke();
+
+        // 閘門金屬發射底座與前端發光端點
+        const baseScreenY = toSY(obs.anchorY);
+        const tipScreenY = obs.side === 'top' ? botY : topY;
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#ff5c9e';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(sx - obs.width * 0.78, baseScreenY - 7, obs.width * 1.56, 14, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff0f6';
+        ctx.shadowColor = '#ff2e88';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(sx, tipScreenY, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (obs.kind === 'BEAR_MINE') {
+        const wy = getMineCurrentY(obs, elapsedSec);
+        const sy = toSY(wy);
+
+        // 若為巡航地雷，繪製淡虛線軌道提示移動範圍
+        if (obs.patrolAmp > 0) {
+          ctx.save();
+          ctx.setLineDash([4, 5]);
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.24)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(sx, toSY(obs.baseY - obs.patrolAmp));
+          ctx.lineTo(sx, toSY(obs.baseY + obs.patrolAmp));
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const pulse = 0.72 + 0.28 * Math.sin(timeSec * 12 + obs.id);
+        const rot = timeSec * 1.4 + obs.id;
+
+        ctx.save();
+        ctx.translate(sx, sy);
+
+        // 外圍危險光暈
+        const aura = ctx.createRadialGradient(0, 0, 3, 0, 0, obs.radius * 2.1);
+        aura.addColorStop(0, `rgba(255, 59, 48, ${0.42 * pulse})`);
+        aura.addColorStop(1, 'rgba(255, 59, 48, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, obs.radius * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 旋轉尖刺金屬外環
+        ctx.save();
+        ctx.rotate(rot);
+        ctx.strokeStyle = '#ff4d6d';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        for (let k = 0; k < 8; k++) {
+          const a = (Math.PI * 2 * k) / 8;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * (obs.radius - 2), Math.sin(a) * (obs.radius - 2));
+          ctx.lineTo(Math.cos(a) * (obs.radius + 5.5), Math.sin(a) * (obs.radius + 5.5));
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 地雷球體本體
+        const bodyGrad = ctx.createRadialGradient(-4, -4, 2, 0, 0, obs.radius);
+        bodyGrad.addColorStop(0, '#475569');
+        bodyGrad.addColorStop(0.65, '#1e1b2e');
+        bodyGrad.addColorStop(1, '#0f0a19');
+        ctx.fillStyle = bodyGrad;
+        ctx.strokeStyle = 'rgba(255, 77, 109, 0.85)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, obs.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 中心閃爍空頭核心紅燈
+        ctx.fillStyle = pulse > 0.86 ? '#fde047' : '#ff2e63';
+        ctx.shadowColor = '#ff2e63';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 繪製多人連線遠端朋友的半透明霓虹火箭與頭頂暱稱標籤
+   */
+  private drawRemotePlayers(
+    state: RenderContextState,
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    const { width, timeSec, remotePlayers } = state;
+
+    for (let i = 0; i < remotePlayers.length; i++) {
+      const rp = remotePlayers[i];
+      if (!rp.alive) continue;
+
+      const sx = toSX(rp.x);
+      const sy = toSY(rp.y);
+      if (sx < -120 || sx > width + 120) continue;
+
+      // 淡色專屬尾跡
+      if (rp.trail.length >= 2) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let j = 1; j < rp.trail.length; j++) {
+          const prev = rp.trail[j - 1];
+          const curr = rp.trail[j];
+          const ratio = j / rp.trail.length;
+          ctx.globalAlpha = ratio * 0.35;
+          ctx.strokeStyle = rp.color;
+          ctx.lineWidth = 1.5 + ratio * 3;
+          ctx.beginPath();
+          ctx.moveTo(toSX(prev.x), toSY(prev.y));
+          ctx.lineTo(toSX(curr.x), toSY(curr.y));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 半透明遠端火箭飛行員
+      ctx.save();
+      ctx.globalAlpha = 0.74;
+      ctx.translate(sx, sy);
+      ctx.rotate(rp.angle);
+
+      if (rp.thrusting) {
+        const flameLen = 17 + Math.sin(timeSec * 48 + i) * 5;
+        ctx.fillStyle = rp.color;
+        ctx.shadowColor = rp.color;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.moveTo(-17, 7);
+        ctx.lineTo(-9, 7);
+        ctx.lineTo(-14 - flameLen * 0.4, 9 + flameLen);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // 火箭背包
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.roundRect(-18, -7, 10, 15, 3);
+      ctx.fill();
+
+      // 身體（使用該玩家代表色外框）
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = rp.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-7, -3, 14, 15, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // 頭盔與代表色護目鏡
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(1, -9, 9, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = rp.color;
+      ctx.beginPath();
+      ctx.roundRect(1, -13.5, 9.5, 8.5, 4);
+      ctx.fill();
+      ctx.restore();
+
+      // 頭頂漂浮玩家暱稱標籤
+      ctx.save();
+      ctx.font = '700 11px "Noto Sans TC", "Space Grotesk", sans-serif';
+      const label = rp.name;
+      const textW = ctx.measureText(label).width;
+      const pillW = textW + 22;
+      const pillH = 20;
+      const px = sx - pillW * 0.5;
+      const py = sy - 42;
+
+      ctx.fillStyle = 'rgba(8, 13, 26, 0.84)';
+      ctx.strokeStyle = rp.color;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pillW, pillH, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = rp.color;
+      ctx.beginPath();
+      ctx.arc(px + 9, py + pillH * 0.5, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, px + 16, py + pillH * 0.5 + 0.5);
+      ctx.restore();
+    }
   }
 
   private drawPlayerTrail(

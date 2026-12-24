@@ -1,4 +1,5 @@
 import { DIFFICULTY_PRESETS, GAME_CONFIG } from './config';
+import { createSeededRng } from './prng';
 import type {
   DifficultyId,
   DifficultyPreset,
@@ -11,6 +12,7 @@ import type {
 export interface GeneratorOptions {
   difficulty?: DifficultyId;
   rng?: () => number;
+  seed?: number;
 }
 
 /**
@@ -45,14 +47,18 @@ export class StockMarketGenerator {
 
   constructor(options: GeneratorOptions = {}) {
     this.preset = DIFFICULTY_PRESETS[options.difficulty ?? 'trader'];
-    this.rng = options.rng ?? Math.random;
+    this.rng =
+      options.rng ?? (options.seed !== undefined ? createSeededRng(options.seed) : Math.random);
     this.currentHalfWidth = this.preset.startHalfWidth;
     this.estimatedScrollSpeed = this.preset.baseScrollSpeed;
-    this.reset(options.difficulty ?? 'trader');
+    this.reset(options.difficulty ?? 'trader', options.seed);
   }
 
-  public reset(difficulty: DifficultyId = this.preset.id): void {
+  public reset(difficulty: DifficultyId = this.preset.id, seed?: number): void {
     this.preset = DIFFICULTY_PRESETS[difficulty];
+    if (seed !== undefined) {
+      this.rng = createSeededRng(seed);
+    }
     this.points = [];
     this.currentEvent = 'NORMAL';
     this.eventSegmentsLeft = 26;

@@ -500,6 +500,32 @@ export class SoundEngine {
   }
 
   /**
+   * 多人同步起飛倒數提示音（3, 2, 1 與 GO!）
+   */
+  public playCountdownTick(isGo: boolean): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    osc.type = isGo ? 'triangle' : 'sine';
+    const freq = isGo ? 880 : 520;
+    osc.frequency.setValueAtTime(freq, now);
+    if (isGo) {
+      osc.frequency.exponentialRampToValueAtTime(1174.66, now + 0.16);
+    }
+
+    const dur = isGo ? 0.24 : 0.12;
+    gain.gain.setValueAtTime(isGo ? 0.14 : 0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  /**
    * 暫停／繼續音效
    */
   public playPauseToggle(paused: boolean): void {

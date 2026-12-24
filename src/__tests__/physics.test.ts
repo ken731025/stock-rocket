@@ -61,14 +61,14 @@ describe('火箭物理與通道碰撞系統', () => {
     topPlayer.y = -88;
     const topRes = evaluateTrackCollision(topPlayer, sample);
     expect(topRes.collided).toBe(true);
-    expect(topRes.hitSide).toBe('top');
+    expect(topRes.hitCause).toBe('top');
 
     // 碰到下緣 (lowerY = +100, hitboxRadius = 12 => y >= +88)
     const bottomPlayer = createInitialPlayer();
     bottomPlayer.y = 89;
     const bottomRes = evaluateTrackCollision(bottomPlayer, sample);
     expect(bottomRes.collided).toBe(true);
-    expect(bottomRes.hitSide).toBe('bottom');
+    expect(bottomRes.hitCause).toBe('bottom');
   });
 
   it('緊貼中心股票線時會穩定累積精準跟單倍率，離開後會緩降', () => {

@@ -1,7 +1,9 @@
 import './style.css';
-import { MARKET_EVENTS } from './game/config';
+import { DIFFICULTY_PRESETS, MARKET_EVENTS } from './game/config';
 import { GameEngine } from './game/engine';
-import type { DifficultyId, HudSnapshot } from './game/types';
+import { formatRecordDateTime } from './game/leaderboard';
+import { buildInviteUrl, getInviteRoomCodeFromUrl } from './game/multiplayer';
+import type { DifficultyId, HudSnapshot, RoomSnapshot } from './game/types';
 
 function formatTime(totalSec: number): string {
   const sec = Math.max(0, Math.floor(totalSec));
@@ -16,6 +18,14 @@ function getEl<T extends HTMLElement>(id: string): T {
     throw new Error(`找不到必要介面元素 #${id}`);
   }
   return el as T;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 const canvas = getEl<HTMLCanvasElement>('game-canvas');
@@ -34,36 +44,197 @@ const hudCombo = getEl<HTMLSpanElement>('hud-combo');
 const hudComboFill = getEl<HTMLDivElement>('hud-combo-fill');
 const hudTime = getEl<HTMLSpanElement>('hud-time');
 const launchHint = getEl<HTMLDivElement>('launch-hint');
+const countdownOverlay = getEl<HTMLDivElement>('countdown-overlay');
+const countdownNumber = getEl<HTMLSpanElement>('countdown-number');
+const spectateBanner = getEl<HTMLDivElement>('spectate-banner');
+const spectateTarget = getEl<HTMLElement>('spectate-target');
+const multiLiveBoard = getEl<HTMLElement>('multi-live-board');
+const multiLiveList = getEl<HTMLDivElement>('multi-live-list');
 
 // Overlays
 const overlayStart = getEl<HTMLElement>('overlay-start');
+const overlayLobby = getEl<HTMLElement>('overlay-lobby');
+const overlayLeaderboard = getEl<HTMLElement>('overlay-leaderboard');
 const overlayPause = getEl<HTMLElement>('overlay-pause');
 const overlayGameOver = getEl<HTMLElement>('overlay-gameover');
 const startBest = getEl<HTMLElement>('start-best');
 
 // Game Over 數據
+const goBadge = getEl<HTMLElement>('go-badge');
 const goReason = getEl<HTMLElement>('go-reason');
 const goNewRecord = getEl<HTMLElement>('go-new-record');
+const goMultiPanel = getEl<HTMLDivElement>('go-multi-panel');
+const goMultiStandings = getEl<HTMLDivElement>('go-multi-standings');
 const goScore = getEl<HTMLElement>('go-score');
 const goBest = getEl<HTMLElement>('go-best');
 const goPeakPrice = getEl<HTMLElement>('go-peak-price');
 const goFinalPrice = getEl<HTMLElement>('go-final-price');
 const goMaxCombo = getEl<HTMLElement>('go-max-combo');
 const goTime = getEl<HTMLElement>('go-time');
+const btnRestartLabel = getEl<HTMLSpanElement>('btn-restart-label');
+const btnRestartHint = getEl<HTMLSpanElement>('btn-restart-hint');
 
-// 按鈕
+// Lobby 元素
+const lobbyEntry = getEl<HTMLDivElement>('lobby-entry');
+const lobbyRoom = getEl<HTMLDivElement>('lobby-room');
+const inputNickname = getEl<HTMLInputElement>('input-nickname');
+const inputRoomCode = getEl<HTMLInputElement>('input-room-code');
+const btnCreateRoom = getEl<HTMLButtonElement>('btn-create-room');
+const btnJoinRoom = getEl<HTMLButtonElement>('btn-join-room');
+const lobbyRoomCodeEl = getEl<HTMLElement>('lobby-room-code');
+const btnCopyInvite = getEl<HTMLButtonElement>('btn-copy-invite');
+const lobbyDiffControls = getEl<HTMLDivElement>('lobby-diff-controls');
+const lobbyDiffReadonly = getEl<HTMLDivElement>('lobby-diff-readonly');
+const lobbyDiffLabel = getEl<HTMLElement>('lobby-diff-label');
+const lobbyMemberCount = getEl<HTMLSpanElement>('lobby-member-count');
+const lobbyMembersList = getEl<HTMLDivElement>('lobby-members-list');
+const lobbyStatusMsg = getEl<HTMLDivElement>('lobby-status-msg');
+const btnLobbyStart = getEl<HTMLButtonElement>('btn-lobby-start');
+const lobbyWaitPill = getEl<HTMLDivElement>('lobby-wait-pill');
+const btnLobbyClose = getEl<HTMLButtonElement>('btn-lobby-close');
+
+// Leaderboard 元素
+const leaderboardList = getEl<HTMLDivElement>('leaderboard-list');
+const btnLbClear = getEl<HTMLButtonElement>('btn-lb-clear');
+const btnLbClose = getEl<HTMLButtonElement>('btn-lb-close');
+
+// 主按鈕
 const btnStart = getEl<HTMLButtonElement>('btn-start');
+const btnOpenLobby = getEl<HTMLButtonElement>('btn-open-lobby');
+const btnOpenLeaderboard = getEl<HTMLButtonElement>('btn-open-leaderboard');
 const btnBgm = getEl<HTMLButtonElement>('btn-bgm');
 const btnSfx = getEl<HTMLButtonElement>('btn-sfx');
 const btnPause = getEl<HTMLButtonElement>('btn-pause');
 const btnResume = getEl<HTMLButtonElement>('btn-resume');
 const btnPauseRestart = getEl<HTMLButtonElement>('btn-pause-restart');
 const btnRestart = getEl<HTMLButtonElement>('btn-restart');
+const btnGoLeaderboard = getEl<HTMLButtonElement>('btn-go-leaderboard');
 const btnMenu = getEl<HTMLButtonElement>('btn-menu');
 
 let lastEventClass = 'event-normal';
+let currentLbFilter: DifficultyId | 'all' = 'all';
+let clearConfirmPending = false;
+let lobbyModalOpen = false;
+let leaderboardModalOpen = false;
+let lastKnownPhase: HudSnapshot['phase'] = 'menu';
+
+function syncAudioButtons(bgmOn: boolean, sfxOn: boolean): void {
+  btnBgm.textContent = '🎵';
+  btnBgm.classList.toggle('audio-on', bgmOn);
+  btnBgm.classList.toggle('audio-off', !bgmOn);
+  btnBgm.setAttribute('aria-pressed', String(bgmOn));
+  btnBgm.title = bgmOn ? '關閉背景音樂 (B)' : '開啟背景音樂 (B)';
+
+  btnSfx.textContent = sfxOn ? '🔊' : '🔇';
+  btnSfx.classList.toggle('audio-on', sfxOn);
+  btnSfx.classList.toggle('audio-off', !sfxOn);
+  btnSfx.setAttribute('aria-pressed', String(sfxOn));
+  btnSfx.title = sfxOn ? '關閉遊戲音效 (M)' : '開啟遊戲音效 (M)';
+}
+
+function renderLeaderboard(): void {
+  const records = engine.getLeaderboardRecords(currentLbFilter);
+  if (records.length === 0) {
+    leaderboardList.innerHTML =
+      '<div class="lb-empty">目前還沒有高分紀錄，快起飛創下第一筆歷史成績吧！</div>';
+    return;
+  }
+
+  leaderboardList.innerHTML = records
+    .map((rec, idx) => {
+      const rank = idx + 1;
+      const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+      const diffLabel = DIFFICULTY_PRESETS[rec.difficulty]?.label ?? rec.difficulty;
+      const modeTag =
+        rec.mode === 'multi'
+          ? '<span class="lb-pill mode-multi">👥 多人</span>'
+          : '<span class="lb-pill">單人</span>';
+      const dateStr = formatRecordDateTime(rec.playedAtIso);
+
+      return `
+        <div class="lb-row ${rank === 1 ? 'rank-1' : ''}">
+          <div class="lb-rank">${medal}</div>
+          <div class="lb-main">
+            <div class="lb-top-line">
+              <span class="mono lb-score">${rec.score.toLocaleString()}</span>
+              <span class="lb-pill diff-${rec.difficulty}">${escapeHtml(diffLabel)}</span>
+              ${modeTag}
+              <span class="lb-pill">${escapeHtml(rec.playerName)}</span>
+            </div>
+            <div class="lb-meta">
+              <span>最高 $${rec.peakPrice.toFixed(2)}</span>
+              <span>倍率 x${rec.maxCombo.toFixed(1)}</span>
+              <span>存活 ${formatTime(rec.elapsedSec)}</span>
+            </div>
+          </div>
+          <div class="lb-date">${dateStr}</div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function syncRoomUi(snap: RoomSnapshot): void {
+  const inRoom = snap.status === 'in_room' || snap.status === 'playing';
+  lobbyEntry.classList.toggle('hidden', inRoom);
+  lobbyRoom.classList.toggle('hidden', !inRoom);
+
+  if (snap.status === 'playing') {
+    lobbyModalOpen = false;
+    overlayLobby.classList.add('hidden');
+  }
+
+  if (snap.status === 'connecting') {
+    lobbyStatusMsg.textContent = snap.isHost
+      ? '正在建立 P2P 房間並取得房號…'
+      : `正在連線至房間 ${snap.roomCode}…`;
+    lobbyStatusMsg.classList.remove('hidden', 'error');
+  } else if (snap.status === 'error' && snap.errorMessage) {
+    lobbyStatusMsg.textContent = snap.errorMessage;
+    lobbyStatusMsg.classList.remove('hidden');
+    lobbyStatusMsg.classList.add('error');
+  } else if (inRoom) {
+    lobbyStatusMsg.classList.add('hidden');
+  }
+
+  if (inRoom) {
+    lobbyRoomCodeEl.textContent = snap.roomCode;
+    lobbyMemberCount.textContent = `${snap.members.length} / 6`;
+
+    lobbyDiffControls.classList.toggle('hidden', !snap.isHost);
+    lobbyDiffReadonly.classList.toggle('hidden', snap.isHost);
+    lobbyDiffLabel.textContent = DIFFICULTY_PRESETS[snap.difficulty].label;
+
+    lobbyDiffButtons.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.lobbyDiff === snap.difficulty);
+    });
+
+    lobbyMembersList.innerHTML = snap.members
+      .map(
+        (m) => `
+          <div class="member-item">
+            <div class="member-left">
+              <span class="color-dot" style="background:${m.color}"></span>
+              <span>${escapeHtml(m.name)}${m.id === snap.selfId ? '（你）' : ''}</span>
+            </div>
+            ${m.isHost ? '<span class="host-tag">HOST</span>' : '<span class="lb-pill">就緒</span>'}
+          </div>
+        `
+      )
+      .join('');
+
+    btnLobbyStart.classList.toggle('hidden', !snap.isHost);
+    lobbyWaitPill.classList.toggle('hidden', snap.isHost);
+    btnLobbyClose.textContent = '離開房間';
+  } else {
+    btnLobbyStart.classList.add('hidden');
+    lobbyWaitPill.classList.add('hidden');
+    btnLobbyClose.textContent = '返回首頁';
+  }
+}
 
 function syncHud(snap: HudSnapshot): void {
+  lastKnownPhase = snap.phase;
   // 股價與漲跌幅
   hudPrice.textContent = `$${snap.price.toFixed(2)}`;
   const isPositive = snap.changePct >= 0;
@@ -95,25 +266,59 @@ function syncHud(snap: HudSnapshot): void {
   // 存活時間
   hudTime.textContent = formatTime(snap.elapsedSec);
 
-  // 起飛引導條
+  // 起飛引導條、同步倒數與觀戰提示
   launchHint.classList.toggle('hidden', !snap.awaitingLaunch);
 
-  // 切換覆蓋層顯示
-  overlayStart.classList.toggle('hidden', snap.phase !== 'menu');
-  overlayPause.classList.toggle('hidden', snap.phase !== 'paused');
-  overlayGameOver.classList.toggle('hidden', snap.phase !== 'gameover');
+  const showCountdown = snap.phase === 'playing' && snap.countdownSec !== null;
+  countdownOverlay.classList.toggle('hidden', !showCountdown);
+  if (showCountdown && snap.countdownSec !== null) {
+    countdownNumber.textContent = String(snap.countdownSec);
+  }
 
-  // 暫停與音訊按鈕狀態同步
+  const showSpectate = snap.phase === 'playing' && Boolean(snap.spectatingName);
+  spectateBanner.classList.toggle('hidden', !showSpectate);
+  if (snap.spectatingName) {
+    spectateTarget.textContent = snap.spectatingName;
+  }
+
+  // 多人模式右側即時存活排行
+  const showLiveMulti = snap.mode === 'multi' && snap.phase === 'playing' && snap.liveStandings.length > 0;
+  multiLiveBoard.classList.toggle('hidden', !showLiveMulti);
+  if (showLiveMulti) {
+    multiLiveList.innerHTML = snap.liveStandings
+      .map(
+        (m) => `
+          <div class="multi-live-row ${m.alive ? '' : 'dead'}">
+            <span class="multi-live-name">
+              <span class="color-dot" style="background:${m.color}"></span>
+              <span>${escapeHtml(m.name)}</span>
+            </span>
+            <span class="mono">${m.alive ? '🚀' : '✕'} ${m.score}</span>
+          </div>
+        `
+      )
+      .join('');
+  }
+
+  // 覆蓋層管理
+  overlayStart.classList.toggle(
+    'hidden',
+    snap.phase !== 'menu' || lobbyModalOpen || leaderboardModalOpen
+  );
+  overlayPause.classList.toggle('hidden', snap.phase !== 'paused');
+  overlayGameOver.classList.toggle('hidden', snap.phase !== 'gameover' || leaderboardModalOpen);
+
+  // 暫停按鈕在多人模式下隱藏
+  btnPause.classList.toggle('hidden', snap.mode === 'multi');
   btnPause.textContent = snap.phase === 'paused' ? '▶' : '⏸';
   syncAudioButtons(snap.bgmEnabled, snap.sfxEnabled);
 
   if (snap.phase === 'gameover') {
-    goReason.textContent =
-      snap.hitSide === 'top'
-        ? '追高爆倉！（撞擊通道上緣）'
-        : snap.hitSide === 'bottom'
-          ? '斷頭墜毀！（撞擊通道下緣）'
-          : '偏離軌跡・觸碰通道邊緣';
+    const isMulti = snap.mode === 'multi';
+    goBadge.textContent = isMulti
+      ? 'MULTIPLAYER MATCH // 多人對戰結算'
+      : 'LIQUIDATED // 爆倉出局';
+    goReason.textContent = snap.hitReason || '偏離軌跡・爆倉出局';
     goNewRecord.classList.toggle('hidden', !snap.isNewRecord);
     goScore.textContent = snap.score.toLocaleString();
     goBest.textContent = snap.bestScore.toLocaleString();
@@ -123,27 +328,63 @@ function syncHud(snap: HudSnapshot): void {
     goFinalPrice.classList.toggle('down-text', snap.price < 100);
     goMaxCombo.textContent = `x${snap.maxCombo.toFixed(1)}`;
     goTime.textContent = formatTime(snap.elapsedSec);
+
+    // 多人結算名次表
+    goMultiPanel.classList.toggle('hidden', !isMulti || snap.liveStandings.length === 0);
+    if (isMulti && snap.liveStandings.length > 0) {
+      goMultiStandings.innerHTML = snap.liveStandings
+        .map((m, idx) => {
+          const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+          return `
+            <div class="go-standing-row ${idx === 0 ? 'winner' : ''}">
+              <div class="go-standing-left">
+                <span>${medal}</span>
+                <span class="color-dot" style="background:${m.color}"></span>
+                <span>${escapeHtml(m.name)}</span>
+              </div>
+              <div class="go-standing-right">
+                <span>${m.score.toLocaleString()}</span>
+                <span class="lb-pill">${formatTime(m.elapsedSec)}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    if (isMulti) {
+      btnRestart.disabled = !snap.isHost;
+      btnRestartLabel.textContent = snap.isHost ? '全員再戰一局' : '等待房主開下一局…';
+      btnRestartHint.classList.toggle('hidden', !snap.isHost);
+      btnRestartHint.textContent = 'SPACE';
+      btnMenu.textContent = '離開房間';
+    } else {
+      btnRestart.disabled = false;
+      btnRestartLabel.textContent = '一鍵重來';
+      btnRestartHint.classList.remove('hidden');
+      btnRestartHint.textContent = 'SPACE / R';
+      btnMenu.textContent = '首頁';
+    }
   }
 }
 
-function syncAudioButtons(bgmOn: boolean, sfxOn: boolean): void {
-  btnBgm.textContent = '🎵';
-  btnBgm.classList.toggle('audio-on', bgmOn);
-  btnBgm.classList.toggle('audio-off', !bgmOn);
-  btnBgm.setAttribute('aria-pressed', String(bgmOn));
-  btnBgm.title = bgmOn ? '關閉背景音樂 (B)' : '開啟背景音樂 (B)';
+const engine = new GameEngine(canvas, {
+  onHudUpdate: syncHud,
+  onRoomUpdate: syncRoomUi,
+  onRecordsChange: () => {
+    if (leaderboardModalOpen) {
+      renderLeaderboard();
+    }
+  },
+});
 
-  btnSfx.textContent = sfxOn ? '🔊' : '🔇';
-  btnSfx.classList.toggle('audio-on', sfxOn);
-  btnSfx.classList.toggle('audio-off', !sfxOn);
-  btnSfx.setAttribute('aria-pressed', String(sfxOn));
-  btnSfx.title = sfxOn ? '關閉遊戲音效 (M)' : '開啟遊戲音效 (M)';
-}
+// 預填上次儲存的玩家暱稱
+inputNickname.value = engine.getPlayerName();
 
-const engine = new GameEngine(canvas, syncHud);
-
-// 綁定難度按鈕
-const diffButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.diff-btn'));
+// 綁定首頁難度按鈕
+const diffButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>('.diff-btn[data-difficulty]')
+);
 diffButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
     const diff = btn.dataset.difficulty as DifficultyId | undefined;
@@ -154,7 +395,144 @@ diffButtons.forEach((btn) => {
   });
 });
 
-// 綁定控制按鈕
+// 綁定大廳房主難度按鈕
+const lobbyDiffButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>('.lobby-diff-btn[data-lobby-diff]')
+);
+lobbyDiffButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const diff = btn.dataset.lobbyDiff as DifficultyId | undefined;
+    if (!diff) return;
+    engine.playUiClick();
+    diffButtons.forEach((b) => b.classList.toggle('active', b.dataset.difficulty === diff));
+    engine.setDifficulty(diff);
+  });
+});
+
+// 開關多人大廳與歷史紀錄榜彈窗
+function openLobbyModal(prefillRoomCode?: string): void {
+  lobbyModalOpen = true;
+  leaderboardModalOpen = false;
+  overlayLeaderboard.classList.add('hidden');
+  overlayStart.classList.add('hidden');
+  overlayLobby.classList.remove('hidden');
+
+  if (prefillRoomCode) {
+    inputRoomCode.value = prefillRoomCode;
+    lobbyStatusMsg.textContent = `已帶入朋友邀請房號 ${prefillRoomCode}，點擊「加入房間」即可連線！`;
+    lobbyStatusMsg.classList.remove('hidden', 'error');
+  }
+}
+
+function closeLobbyModal(): void {
+  engine.playUiClick();
+  engine.leaveMultiplayerRoom();
+  lobbyModalOpen = false;
+  overlayLobby.classList.add('hidden');
+  overlayStart.classList.remove('hidden');
+}
+
+function openLeaderboardModal(): void {
+  engine.playUiClick();
+  clearConfirmPending = false;
+  btnLbClear.textContent = '清除紀錄';
+  leaderboardModalOpen = true;
+  renderLeaderboard();
+  overlayStart.classList.add('hidden');
+  overlayGameOver.classList.add('hidden');
+  overlayLeaderboard.classList.remove('hidden');
+}
+
+function closeLeaderboardModal(): void {
+  engine.playUiClick();
+  leaderboardModalOpen = false;
+  overlayLeaderboard.classList.add('hidden');
+  if (lastKnownPhase === 'gameover') {
+    overlayGameOver.classList.remove('hidden');
+  } else if (lobbyModalOpen) {
+    overlayLobby.classList.remove('hidden');
+  } else if (lastKnownPhase === 'menu') {
+    overlayStart.classList.remove('hidden');
+  }
+}
+
+// 排行榜篩選 Tabs
+const filterTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.filter-tab'));
+filterTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const f = tab.dataset.lbFilter as DifficultyId | 'all' | undefined;
+    if (!f) return;
+    engine.playUiClick();
+    currentLbFilter = f;
+    filterTabs.forEach((t) => t.classList.toggle('active', t === tab));
+    renderLeaderboard();
+  });
+});
+
+btnLbClear.addEventListener('click', () => {
+  engine.playUiClick();
+  if (!clearConfirmPending) {
+    clearConfirmPending = true;
+    btnLbClear.textContent = '確定清除？';
+    return;
+  }
+  clearConfirmPending = false;
+  btnLbClear.textContent = '清除紀錄';
+  engine.clearLeaderboard();
+  renderLeaderboard();
+});
+
+btnLbClose.addEventListener('click', closeLeaderboardModal);
+
+// 綁定大廳按鈕
+btnOpenLobby.addEventListener('click', () => {
+  engine.playUiClick();
+  openLobbyModal();
+});
+btnOpenLeaderboard.addEventListener('click', openLeaderboardModal);
+btnGoLeaderboard.addEventListener('click', openLeaderboardModal);
+btnLobbyClose.addEventListener('click', closeLobbyModal);
+
+btnCreateRoom.addEventListener('click', () => {
+  engine.playUiClick();
+  engine.createMultiplayerRoom(inputNickname.value);
+});
+
+btnJoinRoom.addEventListener('click', () => {
+  engine.playUiClick();
+  engine.joinMultiplayerRoom(inputRoomCode.value, inputNickname.value);
+});
+
+inputRoomCode.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    engine.playUiClick();
+    engine.joinMultiplayerRoom(inputRoomCode.value, inputNickname.value);
+  }
+});
+
+btnLobbyStart.addEventListener('click', () => {
+  engine.playUiClick();
+  engine.startMultiplayerFromHost();
+});
+
+btnCopyInvite.addEventListener('click', async () => {
+  engine.playUiClick();
+  const code = engine.getRoomSnapshot().roomCode;
+  if (!code) return;
+  const inviteUrl = buildInviteUrl(code);
+  try {
+    await navigator.clipboard.writeText(inviteUrl);
+    btnCopyInvite.textContent = '✓ 已複製邀請連結！';
+    setTimeout(() => {
+      btnCopyInvite.textContent = '📋 複製邀請連結';
+    }, 2000);
+  } catch {
+    lobbyStatusMsg.textContent = `請手動複製邀請連結：${inviteUrl}`;
+    lobbyStatusMsg.classList.remove('hidden', 'error');
+  }
+});
+
+// 綁定核心遊戲控制按鈕
 btnStart.addEventListener('click', () => {
   engine.playUiClick();
   engine.startNewGame(false);
@@ -167,6 +545,12 @@ btnPauseRestart.addEventListener('click', () => {
 });
 btnRestart.addEventListener('click', () => {
   engine.playUiClick();
+  if (engine.getRoomSnapshot().status === 'in_room' || engine.getRoomSnapshot().status === 'playing') {
+    if (engine.getRoomSnapshot().isHost) {
+      engine.startMultiplayerFromHost();
+    }
+    return;
+  }
   engine.startNewGame(false);
 });
 btnMenu.addEventListener('click', () => {
@@ -174,10 +558,11 @@ btnMenu.addEventListener('click', () => {
   engine.returnToMenu();
 });
 
-btnBgm.addEventListener('click', () => {
-  engine.toggleBgm();
-});
+btnBgm.addEventListener('click', () => engine.toggleBgm());
+btnSfx.addEventListener('click', () => engine.toggleSfx());
 
-btnSfx.addEventListener('click', () => {
-  engine.toggleSfx();
-});
+// 若網址帶有 ?room=XXXXX 邀請參數，自動開啟加入房間視窗
+const inviteCode = getInviteRoomCodeFromUrl();
+if (inviteCode) {
+  openLobbyModal(inviteCode);
+}
