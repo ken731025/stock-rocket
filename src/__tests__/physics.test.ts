@@ -3,6 +3,7 @@ import { GAME_CONFIG } from '../game/config';
 import {
   createInitialPlayer,
   evaluateTrackCollision,
+  getMultiplayerSpawnOffsetY,
   stepPlayerPhysics,
   updateAlphaCombo,
 } from '../game/physics';
@@ -91,5 +92,28 @@ describe('火箭物理與通道碰撞系統', () => {
     }
     expect(player.combo).toBeLessThan(peakedCombo);
     expect(player.combo).toBeGreaterThanOrEqual(1.0);
+  });
+
+  it('多人錯位起飛編隊能安全均勻分開 2~6 位玩家且遠離通道邊界', () => {
+    const halfWidth = 102;
+    expect(getMultiplayerSpawnOffsetY(0, 1, halfWidth)).toBe(0);
+
+    // 2 人對戰上下清楚錯開 60px
+    const p2a = getMultiplayerSpawnOffsetY(0, 2, halfWidth);
+    const p2b = getMultiplayerSpawnOffsetY(1, 2, halfWidth);
+    expect(p2a).toBeLessThan(0);
+    expect(p2b).toBeGreaterThan(0);
+    expect(p2b - p2a).toBeGreaterThanOrEqual(50);
+
+    // 6 人滿房彼此嚴格遞增且不靠近上下邊界（距離邊界 > 50px）
+    const offsets6 = Array.from({ length: 6 }, (_, i) =>
+      getMultiplayerSpawnOffsetY(i, 6, halfWidth)
+    );
+    for (let i = 0; i < offsets6.length; i++) {
+      expect(Math.abs(offsets6[i])).toBeLessThanOrEqual(halfWidth * 0.45);
+      if (i > 0) {
+        expect(offsets6[i]).toBeGreaterThan(offsets6[i - 1]);
+      }
+    }
   });
 });

@@ -195,4 +195,5 @@ export interface HudSnapshot {
   spectatingName: string | null;
   liveStandings: RoomMember[];
   isHost: boolean;
+  selfId: string;
 }

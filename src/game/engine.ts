@@ -9,6 +9,7 @@ import {
   createInitialPlayer,
   evaluateObstacleCollision,
   evaluateTrackCollision,
+  getMultiplayerSpawnOffsetY,
   stepPlayerPhysics,
   updateAlphaCombo,
 } from './physics';
@@ -60,6 +61,8 @@ export class GameEngine {
   private netSyncAccumMs = 0;
   private spectatingName: string | null = null;
   private finalStandings: RoomMember[] = [];
+  private spawnBaseY = 0;
+  private localPlayerColor = '#00ff88';
 
   private width = 1280;
   private height = 720;
@@ -299,17 +302,36 @@ export class GameEngine {
     this.player = createInitialPlayer();
 
     const startSample = this.market.sampleAt(0);
-    this.player.y = startSample.centerY;
+    this.spawnBaseY = startSample.centerY;
+    this.localPlayerColor = '#00ff88';
+
+    // 多人模式：依房間成員順序進行垂直錯位起飛編隊，徹底消除開局重疊
+    if (this.mode === 'multi') {
+      const members = this.multiplayer.getMembers();
+      const selfId = this.multiplayer.getSelfId();
+      const total = members.length;
+
+      members.forEach((m, idx) => {
+        const offsetY = getMultiplayerSpawnOffsetY(idx, total, startSample.halfWidth);
+        const startY = startSample.centerY + offsetY;
+        if (m.id === selfId) {
+          this.spawnBaseY = startY;
+          this.localPlayerColor = m.color;
+        } else {
+          const rp = this.remotePlayers.get(m.id);
+          if (rp) {
+            rp.x = 0;
+            rp.y = startY;
+            rp.targetX = 0;
+            rp.targetY = startY;
+          }
+        }
+      });
+    }
+
+    this.player.y = this.spawnBaseY;
     this.cameraX = 0;
     this.cameraY = startSample.centerY;
-
-    // 同步初始化遠端玩家起點 Y
-    this.remotePlayers.forEach((rp) => {
-      rp.x = 0;
-      rp.y = startSample.centerY;
-      rp.targetX = 0;
-      rp.targetY = startSample.centerY;
-    });
 
     this.sound.setThrusting(false);
     this.sound.syncMusicState(this.phase, 'NORMAL', awaitingLaunch);
@@ -710,7 +732,8 @@ export class GameEngine {
       }
 
       const startSample = this.market.sampleAt(this.player.x);
-      this.player.y = startSample.centerY + Math.sin(this.timeSec * 5) * 5;
+      // 倒數時在各自的錯位編隊高度微幅懸浮，讓每個人一眼鎖定自己
+      this.player.y = this.spawnBaseY + Math.sin(this.timeSec * 5) * 4;
       this.cameraX = this.player.x;
       this.cameraY = startSample.centerY;
       this.particles.update(dt);
@@ -1016,11 +1039,25 @@ export class GameEngine {
     const playerScreenX = Math.round(this.width * GAME_CONFIG.playerScreenXRatio);
     const sample = this.market.sampleAt(this.cameraX);
 
+    // 多人模式開局聚焦強度：倒數全程與起飛後 2.2 秒滿亮，2.2~3.2 秒平滑淡出
+    let selfSpotlightAlpha = 0;
+    if (this.mode === 'multi' && this.phase === 'playing' && this.localAlive) {
+      if (this.countdownRemainSec > 0 || this.elapsedSec < 2.2) {
+        selfSpotlightAlpha = 1;
+      } else if (this.elapsedSec < 3.2) {
+        selfSpotlightAlpha = Math.max(0, 1 - (this.elapsedSec - 2.2));
+      }
+    }
+
     this.renderer.render({
       width: this.width,
       height: this.height,
       timeSec: this.timeSec,
       elapsedSec: this.elapsedSec,
+      mode: this.mode,
+      localPlayerColor: this.localPlayerColor,
+      selfSpotlightAlpha,
+      isCountdown: this.countdownRemainSec > 0,
       cameraX: this.cameraX,
       cameraY: this.cameraY,
       playerScreenX,
@@ -1067,6 +1104,7 @@ export class GameEngine {
       spectatingName: this.spectatingName,
       liveStandings: this.buildLiveStandings(),
       isHost: this.multiplayer.getIsHost(),
+      selfId: this.multiplayer.getSelfId(),
     });
   }
 }

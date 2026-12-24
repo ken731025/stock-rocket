@@ -1,13 +1,24 @@
 import { GAME_CONFIG } from './config';
 import { getGateRect, getMineCurrentY } from './obstacles';
 import type { Particle } from './particles';
-import type { Obstacle, PlayerState, RemotePlayerState, TrackPoint, TrackSample } from './types';
+import type {
+  GameMode,
+  Obstacle,
+  PlayerState,
+  RemotePlayerState,
+  TrackPoint,
+  TrackSample,
+} from './types';
 
 export interface RenderContextState {
   width: number;
   height: number;
   timeSec: number;
   elapsedSec: number;
+  mode: GameMode;
+  localPlayerColor: string;
+  selfSpotlightAlpha: number;
+  isCountdown: boolean;
   cameraX: number;
   cameraY: number;
   playerScreenX: number;
@@ -641,7 +652,9 @@ export class GameRenderer {
   }
 
   /**
-   * 繪製多人連線遠端朋友的半透明霓虹火箭與頭頂暱稱標籤
+   * 繪製多人連線遠端朋友的半透明幽靈火箭與精簡頭頂暱稱標籤
+   * - 倒數期間透明度降至 0.38、平時 0.54，避免搶走本地角色焦點
+   * - 當朋友飛到距離自己 < 54px 時自動再平滑淡化至 0.22，絕不遮擋本體
    */
   private drawRemotePlayers(
     state: RenderContextState,
@@ -649,7 +662,8 @@ export class GameRenderer {
     toSY: (wy: number) => number
   ): void {
     const { ctx } = this;
-    const { width, timeSec, remotePlayers } = state;
+    const { width, timeSec, remotePlayers, player, isDead, isCountdown } = state;
+    const baseAlpha = isCountdown ? 0.38 : 0.54;
 
     for (let i = 0; i < remotePlayers.length; i++) {
       const rp = remotePlayers[i];
@@ -659,6 +673,16 @@ export class GameRenderer {
       const sy = toSY(rp.y);
       if (sx < -120 || sx > width + 120) continue;
 
+      // 近距離自動淡化（貼近本地玩家時主動禮讓視線）
+      let alpha = baseAlpha;
+      if (!isDead) {
+        const dist = Math.hypot(rp.x - player.x, rp.y - player.y);
+        if (dist < 54) {
+          const proximityRatio = Math.max(0, dist / 54);
+          alpha = 0.22 + (baseAlpha - 0.22) * proximityRatio;
+        }
+      }
+
       // 淡色專屬尾跡
       if (rp.trail.length >= 2) {
         ctx.save();
@@ -667,9 +691,9 @@ export class GameRenderer {
           const prev = rp.trail[j - 1];
           const curr = rp.trail[j];
           const ratio = j / rp.trail.length;
-          ctx.globalAlpha = ratio * 0.35;
+          ctx.globalAlpha = ratio * alpha * 0.48;
           ctx.strokeStyle = rp.color;
-          ctx.lineWidth = 1.5 + ratio * 3;
+          ctx.lineWidth = 1.4 + ratio * 2.6;
           ctx.beginPath();
           ctx.moveTo(toSX(prev.x), toSY(prev.y));
           ctx.lineTo(toSX(curr.x), toSY(curr.y));
@@ -678,17 +702,17 @@ export class GameRenderer {
         ctx.restore();
       }
 
-      // 半透明遠端火箭飛行員
+      // 半透明遠端幽靈飛行員
       ctx.save();
-      ctx.globalAlpha = 0.74;
+      ctx.globalAlpha = alpha;
       ctx.translate(sx, sy);
       ctx.rotate(rp.angle);
 
       if (rp.thrusting) {
-        const flameLen = 17 + Math.sin(timeSec * 48 + i) * 5;
+        const flameLen = 15 + Math.sin(timeSec * 48 + i) * 4;
         ctx.fillStyle = rp.color;
         ctx.shadowColor = rp.color;
-        ctx.shadowBlur = 12;
+        ctx.shadowBlur = 8;
         ctx.beginPath();
         ctx.moveTo(-17, 7);
         ctx.lineTo(-9, 7);
@@ -707,7 +731,7 @@ export class GameRenderer {
       // 身體（使用該玩家代表色外框）
       ctx.fillStyle = '#0f172a';
       ctx.strokeStyle = rp.color;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.roundRect(-7, -3, 14, 15, 5);
       ctx.fill();
@@ -725,19 +749,20 @@ export class GameRenderer {
       ctx.fill();
       ctx.restore();
 
-      // 頭頂漂浮玩家暱稱標籤
+      // 精簡半透明遠端暱稱標籤（低於本地「你」標記的視覺權重）
       ctx.save();
-      ctx.font = '700 11px "Noto Sans TC", "Space Grotesk", sans-serif';
+      ctx.globalAlpha = Math.min(0.72, alpha + 0.16);
+      ctx.font = '600 10px "Noto Sans TC", "Space Grotesk", sans-serif';
       const label = rp.name;
       const textW = ctx.measureText(label).width;
-      const pillW = textW + 22;
-      const pillH = 20;
+      const pillW = textW + 18;
+      const pillH = 18;
       const px = sx - pillW * 0.5;
-      const py = sy - 42;
+      const py = sy - 37;
 
-      ctx.fillStyle = 'rgba(8, 13, 26, 0.84)';
+      ctx.fillStyle = 'rgba(8, 13, 26, 0.78)';
       ctx.strokeStyle = rp.color;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.roundRect(px, py, pillW, pillH, 999);
       ctx.fill();
@@ -745,13 +770,13 @@ export class GameRenderer {
 
       ctx.fillStyle = rp.color;
       ctx.beginPath();
-      ctx.arc(px + 9, py + pillH * 0.5, 3.2, 0, Math.PI * 2);
+      ctx.arc(px + 7.5, py + pillH * 0.5, 2.8, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = '#e2e8f0';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, px + 16, py + pillH * 0.5 + 0.5);
+      ctx.fillText(label, px + 13.5, py + pillH * 0.5 + 0.5);
       ctx.restore();
     }
   }
@@ -983,8 +1008,8 @@ export class GameRenderer {
 
     ctx.restore();
 
-    // 起飛等待中的柔和脈衝光圈提示
-    if (state.awaitingLaunch) {
+    // 起飛等待中的柔和脈衝光圈提示（單人模式）
+    if (state.awaitingLaunch && state.mode === 'solo') {
       const r = 28 + Math.sin(timeSec * 5) * 4;
       ctx.save();
       ctx.strokeStyle = 'rgba(0, 255, 136, 0.55)';
@@ -994,6 +1019,114 @@ export class GameRenderer {
       ctx.stroke();
       ctx.restore();
     }
+
+    // 多人模式專屬「秒辨識自己」系統：開局雷達鎖定準星環 + 頭頂「▼ 你在這裡 / ▼ 你」指示標
+    if (state.mode === 'multi') {
+      this.drawLocalPlayerMarker(sx, sy, state);
+    }
+  }
+
+  private drawLocalPlayerMarker(sx: number, sy: number, state: RenderContextState): void {
+    const { ctx } = this;
+    const { timeSec, selfSpotlightAlpha, localPlayerColor } = state;
+
+    // 1. 開局倒數與前 3 秒：霓虹聚光燈 + 旋轉雷達鎖定準星環
+    if (selfSpotlightAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = selfSpotlightAlpha;
+
+      // 柔和霓虹底光暈讓主角從畫面跳出來
+      const spotR = 46 + Math.sin(timeSec * 7) * 4;
+      const spotGrad = ctx.createRadialGradient(sx, sy, 6, sx, sy, spotR);
+      spotGrad.addColorStop(0, 'rgba(0, 255, 136, 0.28)');
+      spotGrad.addColorStop(0.6, 'rgba(56, 189, 248, 0.12)');
+      spotGrad.addColorStop(1, 'rgba(0, 255, 136, 0)');
+      ctx.fillStyle = spotGrad;
+      ctx.beginPath();
+      ctx.arc(sx, sy, spotR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 外圈旋轉斷弧準星環
+      const ringR = 30 + Math.sin(timeSec * 8) * 3;
+      ctx.translate(sx, sy);
+      ctx.rotate(timeSec * 1.9);
+      ctx.strokeStyle = '#00ff88';
+      ctx.shadowColor = '#00ff88';
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = 2.4;
+      for (let q = 0; q < 4; q++) {
+        const startA = (q * Math.PI) / 2 + 0.22;
+        const endA = startA + Math.PI / 2 - 0.44;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, startA, endA);
+        ctx.stroke();
+
+        // 四方向內指準星短刻度
+        const tickA = (q * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(tickA) * (ringR + 5), Math.sin(tickA) * (ringR + 5));
+        ctx.lineTo(Math.cos(tickA) * (ringR - 4), Math.sin(tickA) * (ringR - 4));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 2. 頭頂專屬高對比標牌：開局跳動「你在這裡」 -> 巡航平滑收斂為輕巧「▼ 你」
+    const isStrong = selfSpotlightAlpha > 0.18;
+    const bob = isStrong ? Math.sin(timeSec * 9) * 4.5 : Math.sin(timeSec * 4) * 1.5;
+    const tipY = sy - (isStrong ? 34 : 26) + bob;
+
+    ctx.save();
+    // 實心下指亮綠箭頭
+    ctx.fillStyle = '#00ff88';
+    ctx.shadowColor = 'rgba(0, 255, 136, 0.75)';
+    ctx.shadowBlur = isStrong ? 12 : 6;
+    ctx.beginPath();
+    ctx.moveTo(sx, tipY);
+    ctx.lineTo(sx - (isStrong ? 6.5 : 5), tipY - (isStrong ? 8 : 6));
+    ctx.lineTo(sx + (isStrong ? 6.5 : 5), tipY - (isStrong ? 8 : 6));
+    ctx.closePath();
+    ctx.fill();
+
+    // 膠囊標牌本體
+    const label = isStrong ? '你在這裡' : '你';
+    ctx.font = isStrong
+      ? '900 12px "Noto Sans TC", "Space Grotesk", sans-serif'
+      : '800 11px "Noto Sans TC", "Space Grotesk", sans-serif';
+    const textW = ctx.measureText(label).width;
+    const padX = isStrong ? 12 : 9;
+    const pillW = textW + padX * 2 + (isStrong ? 10 : 0);
+    const pillH = isStrong ? 23 : 19;
+    const px = sx - pillW * 0.5;
+    const py = tipY - (isStrong ? 8 : 6) - pillH;
+
+    ctx.fillStyle = isStrong ? '#00ff88' : 'rgba(0, 255, 136, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 999);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    if (isStrong) {
+      // 玩家在房間中的代表色識別點
+      ctx.fillStyle = localPlayerColor;
+      ctx.strokeStyle = '#03150d';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(px + 11, py + pillH * 0.5, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#03150d';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, px + 19, py + pillH * 0.5 + 0.5);
+    } else {
+      ctx.fillStyle = '#03150d';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, sx, py + pillH * 0.5 + 0.5);
+    }
+    ctx.restore();
   }
 
   private drawLivePriceTag(

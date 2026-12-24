@@ -286,17 +286,18 @@ function syncHud(snap: HudSnapshot): void {
   multiLiveBoard.classList.toggle('hidden', !showLiveMulti);
   if (showLiveMulti) {
     multiLiveList.innerHTML = snap.liveStandings
-      .map(
-        (m) => `
-          <div class="multi-live-row ${m.alive ? '' : 'dead'}">
+      .map((m) => {
+        const isSelf = m.id === snap.selfId;
+        return `
+          <div class="multi-live-row ${m.alive ? '' : 'dead'} ${isSelf ? 'is-self' : ''}">
             <span class="multi-live-name">
               <span class="color-dot" style="background:${m.color}"></span>
-              <span>${escapeHtml(m.name)}</span>
+              <span>${escapeHtml(m.name)}${isSelf ? ' (你)' : ''}</span>
             </span>
             <span class="mono">${m.alive ? '🚀' : '✕'} ${m.score}</span>
           </div>
-        `
-      )
+        `;
+      })
       .join('');
   }
 

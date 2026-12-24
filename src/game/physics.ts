@@ -21,6 +21,22 @@ export function createInitialPlayer(): PlayerState {
 }
 
 /**
+ * 計算多人連線開局時的垂直錯位編隊偏移量（確保 2~6 人不重疊且遠離通道邊緣）
+ */
+export function getMultiplayerSpawnOffsetY(
+  memberIndex: number,
+  totalMembers: number,
+  halfWidth: number
+): number {
+  if (totalMembers <= 1) return 0;
+  const clampedIdx = Math.max(0, Math.min(totalMembers - 1, memberIndex));
+  const safeMaxSpread = Math.min(46, Math.max(16, halfWidth * 0.42));
+  const spread = totalMembers === 2 ? Math.min(30, safeMaxSpread) : safeMaxSpread;
+  const t = clampedIdx / (totalMembers - 1);
+  return Math.round(((t * 2 - 1) * spread) * 10) / 10;
+}
+
+/**
  * 更新火箭噴射與緩慢降落物理
  */
 export function stepPlayerPhysics(
