@@ -62,6 +62,14 @@ export const POWERUP_META: Record<PowerupKind, PowerupMeta> = {
     color: '#2dd4bf',
     glow: 'rgba(45, 212, 191, 0.55)',
   },
+  FUD_BOMB: {
+    kind: 'FUD_BOMB',
+    icon: '💣',
+    shortLabel: '利空干擾',
+    title: '突發假利空炸彈',
+    color: '#fb7185',
+    glow: 'rgba(251, 113, 133, 0.65)',
+  },
 };
 
 export function createInitialBuffs(): ActiveBuffs {
@@ -114,11 +122,13 @@ export class PowerupGenerator {
   private nextSpawnX: number = GAME_CONFIG.powerups.safeStartX;
   private nextId = 1;
   private lastUtilityKind: PowerupKind | null = null;
+  private enableBrawlPowerups = false;
 
-  public reset(seed?: number): void {
+  public reset(seed?: number, enableBrawlPowerups = false): void {
     this.items = [];
     this.nextId = 1;
     this.lastUtilityKind = null;
+    this.enableBrawlPowerups = enableBrawlPowerups;
     this.rng = seed !== undefined ? createSeededRng((seed ^ 0x9e3779b9) >>> 0) : Math.random;
     this.nextSpawnX = GAME_CONFIG.powerups.safeStartX;
   }
@@ -174,6 +184,9 @@ export class PowerupGenerator {
       { kind: 'MAGNET', weight: 11 },
       { kind: 'SLOW_MO', weight: 10 },
     ];
+    if (this.enableBrawlPowerups) {
+      weights.push({ kind: 'FUD_BOMB', weight: 14 });
+    }
 
     // 降低連續出現同一種功能道具的機率，保持豐富變化
     let total = 0;

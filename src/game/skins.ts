@@ -1,4 +1,4 @@
-import { GAME_CONFIG } from './config';
+import { getActiveMarketPalette } from './marketTheme';
 import type { SkinId, TrendDirection } from './types';
 
 export const SKIN_STORAGE_KEY = 'stock_rocket_skin_v1';
@@ -701,10 +701,10 @@ function drawTorso(
     ctx.closePath();
     ctx.fill();
   } else {
-    // 呼吸式漲跌能量核心
+    // 呼吸式漲跌能量核心（動態連動美股／台股配色）
     const pulse = 0.85 + Math.sin(timeSec * 8) * 0.15;
-    const coreColor =
-      trend === 'up' ? GAME_CONFIG.colors.upMain : GAME_CONFIG.colors.downMain;
+    const palette = getActiveMarketPalette();
+    const coreColor = trend === 'up' ? palette.upMain : palette.downMain;
     ctx.fillStyle = coreColor;
     ctx.beginPath();
     ctx.arc(2.5, 4, 2.9 * pulse, 0, Math.PI * 2);
@@ -819,15 +819,16 @@ function drawClassicHead(
   ctx.arc(-7, -23.5, 1.8, 0, Math.PI * 2);
   ctx.fill();
 
-  // 市場反光護目鏡
+  // 市場反光護目鏡（動態連動美股／台股漲跌配色）
+  const palette = getActiveMarketPalette();
   const visorGrad = ctx.createLinearGradient(0, -16, 11.5, -5);
   if (trend === 'up') {
-    visorGrad.addColorStop(0, '#064e3b');
-    visorGrad.addColorStop(0.5, '#00ff88');
+    visorGrad.addColorStop(0, palette.scheme === 'tw' ? '#4c0519' : '#064e3b');
+    visorGrad.addColorStop(0.5, palette.upMain);
     visorGrad.addColorStop(1, '#0284c7');
   } else {
-    visorGrad.addColorStop(0, '#4c0519');
-    visorGrad.addColorStop(0.5, '#ff3366');
+    visorGrad.addColorStop(0, palette.scheme === 'tw' ? '#064e3b' : '#4c0519');
+    visorGrad.addColorStop(0.5, palette.downMain);
     visorGrad.addColorStop(1, '#f97316');
   }
   ctx.fillStyle = visorGrad;
@@ -1085,9 +1086,10 @@ function drawMechaHead(
   ctx.roundRect(-1.5, -16, 11.5, 10, 2.5);
   ctx.fill();
 
-  // 動態波形掃描眼睛
+  // 動態波形掃描眼睛（動態連動美股／台股漲跌配色）
+  const palette = getActiveMarketPalette();
   const scanY = -11 + Math.sin(timeSec * 8) * 1.8;
-  ctx.strokeStyle = trend === 'up' ? '#00ff88' : '#ff3366';
+  ctx.strokeStyle = trend === 'up' ? palette.upMain : palette.downMain;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(0, scanY);

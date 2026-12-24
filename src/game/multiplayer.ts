@@ -4,6 +4,7 @@ import { generateRandomSeed, generateRoomCode } from './prng';
 import { DEFAULT_SKIN_ID, normalizeSkinId } from './skins';
 import type {
   DifficultyId,
+  EmoteId,
   LobbyStatus,
   RemotePlayerState,
   RoomMember,
@@ -12,6 +13,13 @@ import type {
 } from './types';
 
 const PEER_ROOM_PREFIX = 'stock-rocket-room-';
+
+export const EMOTE_CATALOG: Record<EmoteId, { icon: string; label: string; bubbleText: string }> = {
+  moon: { icon: '🚀', label: '衝月', bubbleText: '🚀 TO THE MOON!' },
+  diamond: { icon: '💎', label: '鑽石手', bubbleText: '💎 鑽石手不賣!' },
+  panic: { icon: '😱', label: '要爆倉', bubbleText: '😱 救命要爆倉了!' },
+  laugh: { icon: '😂', label: '笑死', bubbleText: '😂 哈哈哈笑死!' },
+};
 
 export interface PlayerNetState {
   id: string;
@@ -30,17 +38,26 @@ export interface PlayerNetState {
 type NetMessage =
   | { type: 'join'; name: string; skinId?: SkinId }
   | { type: 'skin'; id: string; skinId: SkinId }
-  | { type: 'roster'; difficulty: DifficultyId; members: RoomMember[] }
-  | { type: 'start'; seed: number; difficulty: DifficultyId; countdownMs: number }
+  | { type: 'roster'; difficulty: DifficultyId; brawlMode?: boolean; members: RoomMember[] }
+  | { type: 'start'; seed: number; difficulty: DifficultyId; brawlMode?: boolean; countdownMs: number }
   | { type: 'state'; state: PlayerNetState }
+  | { type: 'emote'; id: string; emoteId: EmoteId }
+  | { type: 'attack'; fromId: string; fromName: string; kind: 'FUD_BOMB' }
   | { type: 'crash'; id: string; score: number; elapsedSec: number; hitReason: string; x: number; y: number }
   | { type: 'room_full' }
   | { type: 'kick'; reason: string };
 
 export interface MultiplayerCallbacks {
   onRoomUpdate: (snapshot: RoomSnapshot) => void;
-  onMatchStart: (payload: { seed: number; difficulty: DifficultyId; countdownMs: number }) => void;
+  onMatchStart: (payload: {
+    seed: number;
+    difficulty: DifficultyId;
+    brawlMode: boolean;
+    countdownMs: number;
+  }) => void;
   onRemoteState: (state: PlayerNetState) => void;
+  onRemoteEmote?: (payload: { id: string; emoteId: EmoteId }) => void;
+  onFudAttack?: (payload: { fromId: string; fromName: string }) => void;
   onRemoteCrash: (payload: {
     id: string;
     name: string;
@@ -87,6 +104,7 @@ export class MultiplayerManager {
   private selfName = '交易員';
   private selfSkinId: SkinId = DEFAULT_SKIN_ID;
   private difficulty: DifficultyId = 'trader';
+  private brawlMode = true;
   private members: RoomMember[] = [];
   private errorMessage = '';
   private joinTimeoutId: number | null = null;
@@ -105,6 +123,7 @@ export class MultiplayerManager {
       isHost: this.isHost,
       selfId: this.selfId,
       difficulty: this.difficulty,
+      brawlMode: this.brawlMode,
       members: this.members.map((m) => ({ ...m })),
       errorMessage: this.errorMessage,
     };
@@ -229,6 +248,50 @@ export class MultiplayerManager {
   }
 
   /**
+   * 房主切換「⚔️ 互整大亂鬥模式」開關
+   */
+  public setBrawlMode(enabled: boolean): void {
+    if (!this.isHost || !this.isInRoom()) return;
+    this.brawlMode = Boolean(enabled);
+    this.broadcastRoster();
+  }
+
+  public isBrawlMode(): boolean {
+    return this.brawlMode;
+  }
+
+  /**
+   * 發送多人即時表情彈幕
+   */
+  public sendEmote(emoteId: EmoteId): void {
+    if (!this.isInRoom() || !this.selfId) return;
+    const msg: NetMessage = { type: 'emote', id: this.selfId, emoteId };
+    if (this.isHost) {
+      this.broadcastToClients(msg);
+    } else if (this.hostConn && this.hostConn.open) {
+      this.hostConn.send(msg);
+    }
+  }
+
+  /**
+   * 吃到多人利空炸彈後向其他存活對手發送假利空快訊干擾
+   */
+  public sendFudAttack(): void {
+    if (this.status !== 'playing' || !this.selfId || !this.brawlMode) return;
+    const msg: NetMessage = {
+      type: 'attack',
+      fromId: this.selfId,
+      fromName: this.selfName,
+      kind: 'FUD_BOMB',
+    };
+    if (this.isHost) {
+      this.broadcastToClients(msg);
+    } else if (this.hostConn && this.hostConn.open) {
+      this.hostConn.send(msg);
+    }
+  }
+
+  /**
    * 在房間內即時變更自身造型並同步給所有朋友
    */
   public setLocalSkin(skinId: SkinId): void {
@@ -276,12 +339,14 @@ export class MultiplayerManager {
       type: 'start',
       seed,
       difficulty: this.difficulty,
+      brawlMode: this.brawlMode,
       countdownMs,
     });
 
     this.callbacks.onMatchStart({
       seed,
       difficulty: this.difficulty,
+      brawlMode: this.brawlMode,
       countdownMs,
     });
   }
@@ -541,6 +606,18 @@ export class MultiplayerManager {
       return;
     }
 
+    if (msg.type === 'emote') {
+      this.callbacks.onRemoteEmote?.({ id: msg.id, emoteId: msg.emoteId });
+      this.broadcastToClients(msg, conn.peer);
+      return;
+    }
+
+    if (msg.type === 'attack') {
+      this.callbacks.onFudAttack?.({ fromId: msg.fromId, fromName: msg.fromName });
+      this.broadcastToClients(msg, conn.peer);
+      return;
+    }
+
     if (msg.type === 'state') {
       const st = msg.state;
       const member = this.members.find((m) => m.id === st.id);
@@ -588,6 +665,9 @@ export class MultiplayerManager {
 
     if (msg.type === 'roster') {
       this.difficulty = msg.difficulty;
+      if (typeof msg.brawlMode === 'boolean') {
+        this.brawlMode = msg.brawlMode;
+      }
       this.members = msg.members;
       this.emitSnapshot();
       this.checkIfAllFinished();
@@ -597,6 +677,9 @@ export class MultiplayerManager {
     if (msg.type === 'start') {
       this.status = 'playing';
       this.difficulty = msg.difficulty;
+      if (typeof msg.brawlMode === 'boolean') {
+        this.brawlMode = msg.brawlMode;
+      }
       this.members = this.members.map((m) => ({
         ...m,
         alive: true,
@@ -608,8 +691,21 @@ export class MultiplayerManager {
       this.callbacks.onMatchStart({
         seed: msg.seed,
         difficulty: msg.difficulty,
+        brawlMode: this.brawlMode,
         countdownMs: msg.countdownMs,
       });
+      return;
+    }
+
+    if (msg.type === 'emote') {
+      if (msg.id === this.selfId) return;
+      this.callbacks.onRemoteEmote?.({ id: msg.id, emoteId: msg.emoteId });
+      return;
+    }
+
+    if (msg.type === 'attack') {
+      if (msg.fromId === this.selfId) return;
+      this.callbacks.onFudAttack?.({ fromId: msg.fromId, fromName: msg.fromName });
       return;
     }
 
@@ -666,6 +762,7 @@ export class MultiplayerManager {
     this.broadcastToClients({
       type: 'roster',
       difficulty: this.difficulty,
+      brawlMode: this.brawlMode,
       members: this.members,
     });
   }

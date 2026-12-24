@@ -76,6 +76,15 @@
 
           <div class="hud-actions">
             <button
+              id="btn-market-theme"
+              class="icon-btn theme-pill-btn"
+              type="button"
+              title="切換美股(綠漲紅跌)／台股(紅漲綠跌)配色"
+              aria-label="切換漲跌配色"
+            >
+              🇺🇸
+            </button>
+            <button
               id="btn-bgm"
               class="icon-btn audio-on"
               type="button"
@@ -139,11 +148,32 @@
         <span>👁 觀戰中：跟隨 <strong id="spectate-target">領先玩家</strong>・等待本局全員結束</span>
       </div>
 
+      <!-- 多人模式底部快捷表情彈幕列（點擊或按 1~4 發送） -->
+      <div id="multi-emote-bar" class="multi-emote-bar hidden" aria-label="多人快捷表情">
+        <button type="button" class="emote-btn" data-emote="moon" title="快捷鍵 1">🚀 衝月</button>
+        <button type="button" class="emote-btn" data-emote="diamond" title="快捷鍵 2">💎 鑽石</button>
+        <button type="button" class="emote-btn" data-emote="panic" title="快捷鍵 3">😱 爆倉</button>
+        <button type="button" class="emote-btn" data-emote="laugh" title="快捷鍵 4">😂 笑死</button>
+      </div>
+
+      <!-- 成就解鎖／段位晉升金光通知 -->
+      <div id="achievement-toast" class="achievement-toast hidden" aria-live="polite"></div>
+
       <!-- 開始畫面 -->
       <section id="overlay-start" class="overlay">
         <div class="modal-card start-card">
           <div class="modal-header">
-            <div class="brand-badge">LIVE MARKET ARCADE // 暗黑交易終端</div>
+            <div class="start-top-meta">
+              <div class="brand-badge">LIVE MARKET ARCADE // 暗黑交易終端</div>
+              <button
+                id="btn-start-market-theme"
+                class="market-theme-toggle"
+                type="button"
+                title="一鍵切換美股(綠漲紅跌)／台股(紅漲綠跌)"
+              >
+                🇺🇸 綠漲
+              </button>
+            </div>
             <h1 class="game-title">
               <span class="title-green">STOCK</span>
               <span class="title-white">ROCKET</span>
@@ -223,8 +253,20 @@
             </div>
 
             <div class="difficulty-section">
-              <span class="section-label">市場難度選擇</span>
-              <div class="difficulty-group" role="radiogroup" aria-label="難度選擇">
+              <div class="mode-tabs" role="tablist" aria-label="遊戲模式選擇">
+                <button type="button" class="mode-tab active" data-run-tab="classic">
+                  🚀 經典模式
+                </button>
+                <button type="button" class="mode-tab" data-run-tab="daily">
+                  📅 每日挑戰
+                </button>
+                <button type="button" class="mode-tab" data-run-tab="scenario">
+                  📈 歷史戰役
+                </button>
+              </div>
+
+              <!-- 經典三難度 -->
+              <div id="panel-mode-classic" class="difficulty-group" role="radiogroup" aria-label="難度選擇">
                 <button type="button" class="diff-btn" data-difficulty="retail">
                   <strong>散戶新手</strong>
                   <span>寬通道・較緩慢</span>
@@ -238,12 +280,43 @@
                   <span>高波動・含障礙物 ⚡</span>
                 </button>
               </div>
+
+              <!-- 📅 每日統一挑戰盤面板 -->
+              <div id="panel-mode-daily" class="daily-panel hidden">
+                <div class="daily-panel-top">
+                  <strong class="daily-panel-title">📅 今日統一盤 <span id="daily-date-label" class="mono">----</span></strong>
+                  <span class="daily-tag">全服同一條 K 線</span>
+                </div>
+                <p class="daily-panel-desc">
+                  今天全世界玩家共用同一組股價走勢，飛出今日最高分爭奪「今日股神」寶座！
+                </p>
+              </div>
+
+              <!-- 📈 4 大真實金融史名場面面板 -->
+              <div id="panel-mode-scenario" class="scenario-grid hidden" role="radiogroup" aria-label="歷史戰役選擇">
+                <button type="button" class="scenario-btn active" data-scenario="covid_2020">
+                  <strong>🦠 2020 疫情深 V</strong>
+                  <span>熔斷急殺→QE 暴衝</span>
+                </button>
+                <button type="button" class="scenario-btn" data-scenario="gme_2021">
+                  <strong>🎮 2021 GME 軋空</strong>
+                  <span>散戶對決華爾街</span>
+                </button>
+                <button type="button" class="scenario-btn" data-scenario="ai_2024">
+                  <strong>🤖 2024 AI 狂潮</strong>
+                  <span>高速陡升控油門</span>
+                </button>
+                <button type="button" class="scenario-btn scenario-extreme" data-scenario="lehman_2008">
+                  <strong>💥 2008 雷曼海嘯</strong>
+                  <span>極限崩盤＋障礙 ⚡</span>
+                </button>
+              </div>
             </div>
           </div>
 
           <div class="start-footer">
             <button id="btn-start" class="primary-btn" type="button">
-              <span>啟動火箭・單人開飛</span>
+              <span id="btn-start-label">啟動火箭・單人開飛</span>
               <span class="btn-hint">SPACE</span>
             </button>
             <div class="start-sub-actions three-cols">
@@ -251,10 +324,10 @@
                 👥 多人對戰
               </button>
               <button id="btn-open-codex" class="sub-action-btn codex-accent" type="button">
-                📚 圖鑑 (<span id="start-codex-progress" class="mono">2/20</span>)
+                📚 圖鑑＆成就 (<span id="start-codex-progress" class="mono">2/20</span>)
               </button>
               <button id="btn-open-leaderboard" class="sub-action-btn gold-accent" type="button">
-                🏆 紀錄 (<span id="start-best" class="mono">0</span>)
+                🏆 全球榜 (<span id="start-best" class="mono">0</span>)
               </button>
             </div>
           </div>
@@ -344,6 +417,21 @@
                 </div>
               </div>
 
+              <div id="lobby-brawl-row" class="lobby-brawl-row">
+                <div>
+                  <div class="brawl-title">⚔️ 互整大亂鬥模式</div>
+                  <div class="brawl-desc">加入「💣 利空炸彈」道具干擾對手，並支援 1~4 表情彈幕</div>
+                </div>
+                <button
+                  id="btn-lobby-brawl"
+                  class="brawl-toggle-btn active"
+                  type="button"
+                  aria-pressed="true"
+                >
+                  已開啟
+                </button>
+              </div>
+
               <div class="members-box">
                 <div class="members-header">
                   <span class="section-label">房間內玩家</span>
@@ -414,13 +502,24 @@
         </div>
       </section>
 
-      <!-- 歷史高分紀錄榜彈窗 -->
+      <!-- 全球＆每日＆本機排行榜彈窗 -->
       <section id="overlay-leaderboard" class="overlay hidden">
         <div class="modal-card leaderboard-card">
           <div class="modal-header">
-            <div class="brand-badge gold-badge">HALL OF FAME // 歷史戰績帳本</div>
-            <h2 class="modal-title">歷史高分紀錄榜</h2>
-            <div class="filter-tabs" role="tablist" aria-label="依難度篩選紀錄">
+            <div class="brand-badge gold-badge">HALL OF FAME // 全服與個人戰績榜</div>
+            <h2 class="modal-title">股海英雄排行榜</h2>
+            <div class="lb-scope-tabs" role="tablist" aria-label="排行榜分類">
+              <button type="button" class="lb-scope-tab active" data-lb-scope="global">
+                🌍 全球榜
+              </button>
+              <button type="button" class="lb-scope-tab" data-lb-scope="daily">
+                📅 今日挑戰
+              </button>
+              <button type="button" class="lb-scope-tab" data-lb-scope="local">
+                📱 本機紀錄
+              </button>
+            </div>
+            <div id="lb-diff-filter-row" class="filter-tabs" role="tablist" aria-label="依難度篩選紀錄">
               <button type="button" class="filter-tab active" data-lb-filter="all">全部</button>
               <button type="button" class="filter-tab" data-lb-filter="retail">散戶</button>
               <button type="button" class="filter-tab" data-lb-filter="trader">操盤</button>
@@ -433,39 +532,55 @@
           </div>
 
           <div class="btn-row modal-footer-row">
-            <button id="btn-lb-clear" class="secondary-btn danger-outline-btn" type="button">
-              清除紀錄
+            <button id="btn-lb-refresh" class="secondary-btn" type="button">↻ 重新整理</button>
+            <button id="btn-lb-clear" class="secondary-btn danger-outline-btn hidden" type="button">
+              清除本機
             </button>
             <button id="btn-lb-close" class="primary-btn" type="button">關閉</button>
           </div>
         </div>
       </section>
 
-      <!-- 股海知識圖鑑彈窗 -->
+      <!-- 股海知識圖鑑 ＆ 段位成就稱號彈窗 -->
       <section id="overlay-codex" class="overlay hidden">
         <div class="modal-card codex-card">
           <div class="modal-header">
-            <div class="brand-badge green-badge">MARKET CODEX // 新手股市百科</div>
-            <h2 class="modal-title">股海知識圖鑑</h2>
-            <div class="codex-progress-row">
-              <span id="codex-progress-text" class="mono">已解鎖 2 / 20</span>
-              <div class="codex-progress-track">
-                <div id="codex-progress-fill" class="codex-progress-fill" style="width: 10%"></div>
-              </div>
-            </div>
-            <div class="filter-tabs five-cols" role="tablist" aria-label="知識分類篩選">
-              <button type="button" class="filter-tab codex-tab active" data-codex-cat="all">
-                全部
+            <div class="brand-badge green-badge">MARKET CODEX ＆ HONORS // 圖鑑與榮譽殿堂</div>
+            <h2 class="modal-title">股海知識圖鑑 ＆ 成就</h2>
+            <div class="codex-mode-tabs" role="tablist">
+              <button type="button" class="codex-mode-tab active" data-codex-view="codex">
+                📚 股海知識圖鑑
               </button>
-              <button type="button" class="filter-tab codex-tab" data-codex-cat="chart">看盤</button>
-              <button type="button" class="filter-tab codex-tab" data-codex-cat="event">事件</button>
-              <button type="button" class="filter-tab codex-tab" data-codex-cat="risk">風控</button>
-              <button type="button" class="filter-tab codex-tab" data-codex-cat="invest">投資</button>
+              <button type="button" class="codex-mode-tab" data-codex-view="achievements">
+                🎖️ 段位與稱號
+              </button>
+            </div>
+
+            <div id="codex-header-area">
+              <div class="codex-progress-row">
+                <span id="codex-progress-text" class="mono">已解鎖 2 / 20</span>
+                <div class="codex-progress-track">
+                  <div id="codex-progress-fill" class="codex-progress-fill" style="width: 10%"></div>
+                </div>
+              </div>
+              <div class="filter-tabs five-cols" role="tablist" aria-label="知識分類篩選">
+                <button type="button" class="filter-tab codex-tab active" data-codex-cat="all">
+                  全部
+                </button>
+                <button type="button" class="filter-tab codex-tab" data-codex-cat="chart">看盤</button>
+                <button type="button" class="filter-tab codex-tab" data-codex-cat="event">事件</button>
+                <button type="button" class="filter-tab codex-tab" data-codex-cat="risk">風控</button>
+                <button type="button" class="filter-tab codex-tab" data-codex-cat="invest">投資</button>
+              </div>
             </div>
           </div>
 
           <div class="modal-body">
             <div id="codex-list" class="codex-list"></div>
+            <div id="achievements-panel" class="achievements-panel hidden">
+              <div id="rank-banner-card" class="rank-banner-card"></div>
+              <div id="achievements-list" class="achievements-list"></div>
+            </div>
           </div>
 
           <div class="btn-row modal-footer-row">
@@ -473,6 +588,30 @@
               🧠 隨機答題解鎖新卡
             </button>
             <button id="btn-codex-close" class="secondary-btn" type="button">關閉</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 一鍵金融戰報圖卡預覽與分享彈窗 -->
+      <section id="overlay-share" class="overlay hidden">
+        <div class="modal-card share-card-modal">
+          <div class="modal-header">
+            <div class="brand-badge skin-badge">BATTLE REPORT // 專屬金融戰報圖卡</div>
+            <h2 class="modal-title">炫耀你的股海戰績！</h2>
+          </div>
+
+          <div class="modal-body share-body">
+            <canvas id="share-preview-canvas" class="share-preview-canvas"></canvas>
+            <p id="share-status-hint" class="share-status-hint">
+              可一鍵下載 PNG 或分享至 Threads、IG 限動與 LINE 群組挑戰朋友！
+            </p>
+          </div>
+
+          <div class="btn-row modal-footer-row">
+            <button id="btn-share-download" class="primary-btn" type="button">
+              📤 分享／下載戰報 PNG
+            </button>
+            <button id="btn-share-close" class="secondary-btn" type="button">返回</button>
           </div>
         </div>
       </section>
@@ -522,7 +661,10 @@
           <div class="modal-header">
             <div id="go-badge" class="crash-badge">LIQUIDATED // 爆倉出局</div>
             <h2 id="go-reason" class="modal-title crash-title">觸碰通道邊緣</h2>
-            <div id="go-new-record" class="new-record-pill hidden">★ 刷新歷史最高紀錄！</div>
+            <div class="go-badges-row">
+              <span id="go-grade-pill" class="go-grade-pill">評級 A</span>
+              <span id="go-new-record" class="new-record-pill hidden">★ 刷新歷史最高紀錄！</span>
+            </div>
           </div>
 
           <div class="modal-body">
@@ -559,6 +701,13 @@
               </div>
             </div>
 
+            <!-- 歷史戰役真實故事小檔案 -->
+            <div id="go-history-card" class="history-fact-card hidden">
+              <div class="history-fact-tag">📜 金融史真相小檔案</div>
+              <strong id="go-history-title" class="history-fact-title"></strong>
+              <p id="go-history-body" class="history-fact-body"></p>
+            </div>
+
             <!-- 今日盤後復盤股票知識小卡 -->
             <div id="go-review-card" class="review-card hidden">
               <div class="review-card-top">
@@ -587,7 +736,10 @@
                 <span id="btn-restart-label">一鍵重來</span>
                 <span id="btn-restart-hint" class="btn-hint">SPACE / R</span>
               </button>
-              <button id="btn-go-leaderboard" class="secondary-btn" type="button" title="查看歷史高分紀錄">
+              <button id="btn-share-card" class="secondary-btn share-trigger-btn" type="button" title="生成炫耀戰報圖卡分享給朋友">
+                📸 戰報
+              </button>
+              <button id="btn-go-leaderboard" class="secondary-btn" type="button" title="查看全球與歷史排行榜">
                 🏆
               </button>
               <button id="btn-menu" class="secondary-btn" type="button">首頁</button>

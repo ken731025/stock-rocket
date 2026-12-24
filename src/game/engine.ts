@@ -1,10 +1,20 @@
+import { ProfileStore, type PlayerProfileState, type RankTier } from './achievements';
 import { AnalyticsTracker } from './analytics';
 import { SoundEngine } from './audio';
 import { CodexStore } from './codexStore';
 import { DIFFICULTY_PRESETS, GAME_CONFIG, MARKET_EVENTS, formatHitCauseReason } from './config';
+import {
+  submitDailyLeaderboardScore,
+  submitGlobalLeaderboardScore,
+} from './globalLeaderboard';
 import { LeaderboardStore } from './leaderboard';
 import { StockMarketGenerator } from './marketGenerator';
-import { MultiplayerManager, type PlayerNetState } from './multiplayer';
+import {
+  applyMarketThemeToDocument,
+  getActiveMarketTheme,
+  toggleActiveMarketTheme,
+} from './marketTheme';
+import { EMOTE_CATALOG, MultiplayerManager, type PlayerNetState } from './multiplayer';
 import { ObstacleGenerator } from './obstacles';
 import { ParticleSystem } from './particles';
 import {
@@ -19,6 +29,12 @@ import {
 import { POWERUP_META, PowerupGenerator, applyMagnetPull, createInitialBuffs } from './powerups';
 import { generateRandomSeed } from './prng';
 import { GameRenderer } from './renderer';
+import {
+  SCENARIO_MAP,
+  getDailyChallengeSeed,
+  getScenarioPhaseAt,
+  getTodayDailyDateKey,
+} from './scenarios';
 import { getSkinById, loadSavedSkinId, normalizeSkinId, saveSkinId } from './skins';
 import {
   KNOWLEDGE_CARD_MAP,
@@ -30,18 +46,23 @@ import {
 } from './stockKnowledge';
 import type {
   ActiveBuffs,
+  ActiveEmoteBubble,
   DifficultyId,
+  EmoteId,
   FloatingText,
   GameMode,
   GamePhase,
   HitCause,
   HudSnapshot,
+  MarketColorScheme,
   MarketEventType,
   PlayerState,
   PowerupItem,
   RemotePlayerState,
   RoomMember,
   RoomSnapshot,
+  RunKind,
+  ScenarioId,
   ScoreRecord,
   SkinId,
   TrackSample,
@@ -62,12 +83,20 @@ export class GameEngine {
   private sound: SoundEngine;
   private leaderboard: LeaderboardStore;
   private codex: CodexStore;
+  private profile: ProfileStore;
   private multiplayer: MultiplayerManager;
   private analytics: AnalyticsTracker;
 
   private buffs: ActiveBuffs = createInitialBuffs();
   private corridorScale = 1.0;
   private floatingTexts: FloatingText[] = [];
+  private emoteBubbles: ActiveEmoteBubble[] = [];
+  private emoteCooldownSec = 0;
+  private fudAlertSec = 0;
+  private fudAttackerName: string | null = null;
+  private shieldSavesThisRun = 0;
+  private obstaclesSmashedThisRun = 0;
+  private newlyUnlockedAchievements: string[] = [];
 
   // 股票知識圖鑑與單人答題復活狀態
   private runSeenEvents: Set<MarketEventType> = new Set();
@@ -84,6 +113,9 @@ export class GameEngine {
 
   private phase: GamePhase = 'menu';
   private mode: GameMode = 'solo';
+  private runKind: RunKind = 'classic';
+  private scenarioId: ScenarioId | null = null;
+  private dailyDateKey = getTodayDailyDateKey();
   private difficulty: DifficultyId = 'trader';
   private player: PlayerState = createInitialPlayer();
   private playerName = '交易員';
@@ -145,7 +177,9 @@ export class GameEngine {
     this.sound = new SoundEngine();
     this.leaderboard = new LeaderboardStore();
     this.codex = new CodexStore();
+    this.profile = new ProfileStore();
     this.analytics = new AnalyticsTracker();
+    applyMarketThemeToDocument();
     this.bestScore = this.leaderboard.getBestScore();
     this.playerName = this.leaderboard.getSavedPlayerName();
     this.skinId = loadSavedSkinId();
@@ -156,11 +190,17 @@ export class GameEngine {
       onRoomUpdate: (snap) => {
         this.callbacks.onRoomUpdate(snap);
       },
-      onMatchStart: ({ seed, difficulty, countdownMs }) => {
-        this.startMultiplayerMatch(seed, difficulty, countdownMs);
+      onMatchStart: ({ seed, difficulty, brawlMode, countdownMs }) => {
+        this.startMultiplayerMatch(seed, difficulty, brawlMode, countdownMs);
       },
       onRemoteState: (st) => {
         this.applyRemoteState(st);
+      },
+      onRemoteEmote: ({ id, emoteId }) => {
+        this.spawnEmoteBubble(id, emoteId);
+      },
+      onFudAttack: ({ fromName }) => {
+        this.receiveFudAttack(fromName);
       },
       onRemoteCrash: (payload) => {
         this.handleRemoteCrash(payload);
@@ -219,6 +259,66 @@ export class GameEngine {
     }
     this.emitHudSnapshot(this.market.sampleAt(this.player.x));
     return safe;
+  }
+
+  public getMarketTheme(): MarketColorScheme {
+    return getActiveMarketTheme();
+  }
+
+  public toggleMarketTheme(): MarketColorScheme {
+    const next = toggleActiveMarketTheme();
+    this.sound.playUiClick();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return next;
+  }
+
+  public getProfileState(): PlayerProfileState {
+    return this.profile.getState();
+  }
+
+  public getRankInfo(): { current: RankTier; next: RankTier | null; progressRatio: number } {
+    return this.profile.getRankInfo();
+  }
+
+  public getEquippedTitle(): string | null {
+    return this.profile.getEquippedTitle();
+  }
+
+  public equipAchievement(id: string | null): string | null {
+    const res = this.profile.equipAchievement(id);
+    this.sound.playSkinEquip();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return res;
+  }
+
+  public getCurrentScenarioBanner(): { title: string; subtitle: string } | null {
+    if (this.runKind !== 'scenario' || !this.scenarioId) return null;
+    const scenario = SCENARIO_MAP[this.scenarioId];
+    if (!scenario) return null;
+    const phase = getScenarioPhaseAt(scenario, this.player.x);
+    if (!phase) {
+      return {
+        title: `${scenario.icon} ${scenario.shortName}｜歷史自由延續盤`,
+        subtitle: '已征服主劇本波段・繼續飛創下更高紀錄！',
+      };
+    }
+    return { title: phase.bannerTitle, subtitle: phase.bannerSubtitle };
+  }
+
+  public setMultiplayerBrawlMode(enabled: boolean): void {
+    this.multiplayer.setBrawlMode(enabled);
+  }
+
+  public sendEmote(emoteId: EmoteId): boolean {
+    if (this.emoteCooldownSec > 0) return false;
+    this.emoteCooldownSec = 2.4;
+    const id = this.multiplayer.getSelfId() || 'local';
+    this.spawnEmoteBubble(id, emoteId);
+    if (this.mode === 'multi' && this.multiplayer.isInRoom()) {
+      this.multiplayer.sendEmote(emoteId);
+    }
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return true;
   }
 
   public getLeaderboardRecords(filter: DifficultyId | 'all' = 'all'): ScoreRecord[] {
@@ -343,7 +443,54 @@ export class GameEngine {
 
     this.bestScore = this.leaderboard.getBestScore();
     this.isNewRecord = saveResult.isNewBest;
+
+    // 結算投資人段位經驗值與 12 項成就稱號
+    const achResult = this.profile.recordRun({
+      score: pending.score,
+      difficulty: this.difficulty,
+      mode: this.mode,
+      runKind: this.runKind,
+      scenarioId: this.scenarioId,
+      maxCombo: this.player.maxCombo,
+      elapsedSec: this.elapsedSec,
+      shieldSavesThisRun: this.shieldSavesThisRun,
+      obstaclesSmashedThisRun: this.obstaclesSmashedThisRun,
+      codexUnlockedCount: this.codex.getProgress().unlocked,
+    });
+
+    const toastItems: string[] = [];
+    if (achResult.rankedUpTo) {
+      toastItems.push(`段位晉升：${achResult.rankedUpTo.icon} ${achResult.rankedUpTo.name}`);
+    }
+    for (const def of achResult.newlyUnlocked) {
+      toastItems.push(`解鎖稱號：${def.icon} ${def.badgeText}`);
+    }
+    this.newlyUnlockedAchievements = toastItems;
+    if (toastItems.length > 0) {
+      this.sound.playAchievementUnlock();
+    }
+
     this.callbacks.onRecordsChange?.();
+
+    // 非阻塞提交全球排行榜與今日統一盤排行榜
+    const rankCurrent = this.profile.getRankInfo().current;
+    const cloudInput = {
+      playerName: this.playerName,
+      skinId: this.skinId,
+      rankIcon: rankCurrent.icon,
+      rankName: rankCurrent.name,
+      titleText: this.profile.getEquippedTitle() ?? '',
+      score: pending.score,
+      difficulty: this.difficulty,
+      mode: this.mode,
+      peakPrice: this.peakPrice,
+      maxCombo: this.player.maxCombo,
+      elapsedSec: this.elapsedSec,
+    };
+    void submitGlobalLeaderboardScore(cloudInput);
+    if (this.runKind === 'daily') {
+      void submitDailyLeaderboardScore(this.dailyDateKey, cloudInput);
+    }
 
     this.analytics.trackGameOver({
       playerName: this.playerName,
@@ -421,7 +568,7 @@ export class GameEngine {
   }
 
   /**
-   * 開始單人對局
+   * 開始單人經典對局
    */
   public startNewGame(autoLaunch = false): void {
     this.commitPendingRunRecord();
@@ -430,6 +577,8 @@ export class GameEngine {
       this.multiplayer.leaveRoom(true);
     }
     this.mode = 'solo';
+    this.runKind = 'classic';
+    this.scenarioId = null;
     this.remotePlayers.clear();
     this.finalStandings = [];
     this.spectatingName = null;
@@ -437,7 +586,71 @@ export class GameEngine {
     this.lastCountdownInt = 0;
 
     const seed = generateRandomSeed();
-    this.setupMatchWorld(this.difficulty, seed, !autoLaunch);
+    this.setupMatchWorld(this.difficulty, seed, !autoLaunch, null, false);
+  }
+
+  /**
+   * 開始「📅 每日統一挑戰盤」（全服同日同種子 K 線）
+   */
+  public startDailyChallenge(autoLaunch = false): void {
+    this.commitPendingRunRecord();
+    this.sound.unlock();
+    if (this.multiplayer.isInRoom()) {
+      this.multiplayer.leaveRoom(true);
+    }
+    this.mode = 'solo';
+    this.runKind = 'daily';
+    this.scenarioId = null;
+    this.difficulty = 'trader';
+    this.dailyDateKey = getTodayDailyDateKey();
+    this.remotePlayers.clear();
+    this.finalStandings = [];
+    this.spectatingName = null;
+    this.countdownRemainSec = 0;
+    this.lastCountdownInt = 0;
+
+    const seed = getDailyChallengeSeed(this.dailyDateKey);
+    this.setupMatchWorld('trader', seed, !autoLaunch, null, false);
+  }
+
+  /**
+   * 開始「📈 真實金融史名場面戰役」
+   */
+  public startScenarioGame(scenarioId: ScenarioId, autoLaunch = false): void {
+    const scenario = SCENARIO_MAP[scenarioId];
+    if (!scenario) {
+      this.startNewGame(autoLaunch);
+      return;
+    }
+    this.commitPendingRunRecord();
+    this.sound.unlock();
+    if (this.multiplayer.isInRoom()) {
+      this.multiplayer.leaveRoom(true);
+    }
+    this.mode = 'solo';
+    this.runKind = 'scenario';
+    this.scenarioId = scenario.id;
+    this.difficulty = scenario.difficulty;
+    this.remotePlayers.clear();
+    this.finalStandings = [];
+    this.spectatingName = null;
+    this.countdownRemainSec = 0;
+    this.lastCountdownInt = 0;
+
+    this.setupMatchWorld(scenario.difficulty, scenario.seed, !autoLaunch, scenario.id, false);
+  }
+
+  /**
+   * 依目前模式一鍵重開（經典 / 每日盤 / 同歷史戰役）
+   */
+  public restartCurrentSoloMode(): void {
+    if (this.runKind === 'daily') {
+      this.startDailyChallenge(false);
+    } else if (this.runKind === 'scenario' && this.scenarioId) {
+      this.startScenarioGame(this.scenarioId, false);
+    } else {
+      this.startNewGame(false);
+    }
   }
 
   /**
@@ -446,17 +659,20 @@ export class GameEngine {
   private startMultiplayerMatch(
     seed: number,
     difficulty: DifficultyId,
+    brawlMode: boolean,
     countdownMs: number
   ): void {
     this.sound.unlock();
     this.mode = 'multi';
+    this.runKind = 'classic';
+    this.scenarioId = null;
     this.difficulty = difficulty;
     this.finalStandings = [];
     this.spectatingName = null;
     this.remotePlayers = this.multiplayer.createInitialRemotePlayers();
     this.netSyncAccumMs = 0;
 
-    this.setupMatchWorld(difficulty, seed, false);
+    this.setupMatchWorld(difficulty, seed, false, null, brawlMode);
     this.countdownRemainSec = Math.max(0, countdownMs / 1000);
     this.lastCountdownInt = Math.ceil(this.countdownRemainSec);
     if (this.lastCountdownInt > 0) {
@@ -469,7 +685,9 @@ export class GameEngine {
   private setupMatchWorld(
     difficulty: DifficultyId,
     seed: number,
-    awaitingLaunch: boolean
+    awaitingLaunch: boolean,
+    scenarioId: ScenarioId | null = null,
+    enableBrawlPowerups = false
   ): void {
     this.phase = 'playing';
     this.awaitingLaunch = awaitingLaunch;
@@ -487,11 +705,18 @@ export class GameEngine {
     this.wasInAlphaZone = false;
     this.keyThrustHeld = false;
     this.pointerThrustHeld = false;
+    this.shieldSavesThisRun = 0;
+    this.obstaclesSmashedThisRun = 0;
+    this.newlyUnlockedAchievements = [];
+    this.emoteBubbles = [];
+    this.emoteCooldownSec = 0;
+    this.fudAlertSec = 0;
+    this.fudAttackerName = null;
 
-    this.market.reset(difficulty, seed);
+    this.market.reset(difficulty, seed, scenarioId);
     this.obstacles.reset(difficulty, seed);
     this.obstacles.ensureGeneratedAhead(2200, this.market, 0);
-    this.powerups.reset(seed);
+    this.powerups.reset(seed, enableBrawlPowerups);
     this.powerups.ensureGeneratedAhead(2200, this.market, this.obstacles.getObstacles());
     this.buffs = createInitialBuffs();
     this.corridorScale = 1.0;
@@ -753,11 +978,12 @@ export class GameEngine {
         const codexOpen = !document.getElementById('overlay-codex')?.classList.contains('hidden');
         const lbOpen = !document.getElementById('overlay-leaderboard')?.classList.contains('hidden');
         const skinsOpen = !document.getElementById('overlay-skins')?.classList.contains('hidden');
-        if (quizOpen || codexOpen || lbOpen || skinsOpen) return;
+        const shareOpen = !document.getElementById('overlay-share')?.classList.contains('hidden');
+        if (quizOpen || codexOpen || lbOpen || skinsOpen || shareOpen) return;
         if (!e.repeat && performance.now() - this.gameOverAtMs >= GAME_CONFIG.restartLockoutMs) {
           if (this.mode === 'solo') {
             this.sound.playUiClick();
-            this.startNewGame(false);
+            this.restartCurrentSoloMode();
           } else if (this.multiplayer.getIsHost()) {
             this.sound.playUiClick();
             this.startMultiplayerFromHost();
@@ -799,6 +1025,15 @@ export class GameEngine {
 
     if (e.code === 'KeyM' && !e.repeat) {
       this.toggleSfx();
+      return;
+    }
+
+    // 多人對戰中快捷發送 4 種表情彈幕 (數字鍵 1~4)
+    if (this.mode === 'multi' && this.phase === 'playing' && !e.repeat) {
+      if (e.code === 'Digit1') this.sendEmote('moon');
+      else if (e.code === 'Digit2') this.sendEmote('diamond');
+      else if (e.code === 'Digit3') this.sendEmote('panic');
+      else if (e.code === 'Digit4') this.sendEmote('laugh');
     }
   };
 
@@ -1026,6 +1261,16 @@ export class GameEngine {
     // 本地玩家正式飛行物理更新（套用 ⚡ 槓桿加速 / 🐢 慢動作看盤速度倍率）
     this.stepBuffTimers(dt);
     this.updateFloatingTexts(dt);
+    this.updateEmoteBubbles(dt);
+    if (this.emoteCooldownSec > 0) {
+      this.emoteCooldownSec = Math.max(0, this.emoteCooldownSec - dt);
+    }
+    if (this.fudAlertSec > 0) {
+      this.fudAlertSec = Math.max(0, this.fudAlertSec - dt);
+      if (this.fudAlertSec === 0) {
+        this.fudAttackerName = null;
+      }
+    }
 
     const baseScrollSpeed = this.getCurrentScrollSpeed();
     const speedFactor =
@@ -1132,6 +1377,7 @@ export class GameEngine {
       if (obsHit) {
         if (this.buffs.turboSec > 0) {
           this.obstacles.removeObstacleById(obsHit.obstacle.id);
+          this.obstaclesSmashedThisRun += 1;
           const bonus = Math.round(GAME_CONFIG.powerups.turboSmashBonus * this.player.combo);
           this.score += bonus;
           this.shakeTime = 0.16;
@@ -1349,6 +1595,17 @@ export class GameEngine {
         this.tryUnlockCardInFlight('diversify');
         break;
       }
+      case 'FUD_BOMB': {
+        if (this.mode === 'multi') {
+          this.multiplayer.sendFudAttack();
+          this.spawnFloatingText(item.x, item.y - 20, '💣 散播假利空干擾全場！', '#fb7185', 1.15);
+        } else {
+          const pts = Math.round(120 * this.player.combo);
+          this.score += pts;
+          this.spawnFloatingText(item.x, item.y - 18, `💣 利空反殺 +${pts}`, '#fb7185', 1.05);
+        }
+        break;
+      }
     }
 
     // 吃到道具立即同步一次 HUD Buff 列
@@ -1371,6 +1628,7 @@ export class GameEngine {
   }
 
   private consumeShieldSave(safeY: number, bounceVy: number, message: string): void {
+    this.shieldSavesThisRun += 1;
     this.buffs.hasShield = false;
     this.buffs.invincibleSec = GAME_CONFIG.powerups.shieldInvincibleSec;
     this.player.y = safeY;
@@ -1414,6 +1672,38 @@ export class GameEngine {
         this.floatingTexts.splice(i, 1);
       }
     }
+  }
+
+  private spawnEmoteBubble(playerId: string, emoteId: EmoteId): void {
+    const meta = EMOTE_CATALOG[emoteId];
+    if (!meta) return;
+    this.sound.playEmotePop();
+    this.emoteBubbles = this.emoteBubbles.filter((b) => b.playerId !== playerId);
+    this.emoteBubbles.push({
+      playerId,
+      emoteId,
+      text: meta.bubbleText,
+      life: 2.4,
+      maxLife: 2.4,
+    });
+  }
+
+  private updateEmoteBubbles(dt: number): void {
+    for (let i = this.emoteBubbles.length - 1; i >= 0; i--) {
+      this.emoteBubbles[i].life -= dt;
+      if (this.emoteBubbles[i].life <= 0) {
+        this.emoteBubbles.splice(i, 1);
+      }
+    }
+  }
+
+  private receiveFudAttack(fromName: string): void {
+    if (this.phase !== 'playing' || !this.localAlive) return;
+    this.fudAlertSec = 2.8;
+    this.fudAttackerName = fromName;
+    this.shakeTime = Math.max(this.shakeTime, 0.14);
+    this.sound.playFudAlert();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
   }
 
   private updateRemotePlayersInterpolation(dt: number): void {
@@ -1572,6 +1862,7 @@ export class GameEngine {
       mode: this.mode,
       localPlayerColor: this.localPlayerColor,
       localSkinId: this.skinId,
+      selfId: this.multiplayer.getSelfId() || 'local',
       selfSpotlightAlpha,
       isCountdown: this.countdownRemainSec > 0,
       corridorScale: this.corridorScale,
@@ -1583,6 +1874,9 @@ export class GameEngine {
       obstacles: this.obstacles.getObstacles(),
       powerups: this.powerups.getItems(),
       floatingTexts: this.floatingTexts,
+      emoteBubbles: this.emoteBubbles,
+      fudAlertSec: this.fudAlertSec,
+      fudAttackerName: this.fudAttackerName,
       remotePlayers: Array.from(this.remotePlayers.values()),
       player: this.player,
       currentSample: sample,
@@ -1598,10 +1892,25 @@ export class GameEngine {
     const changePct =
       ((sample.price - GAME_CONFIG.startPrice) / GAME_CONFIG.startPrice) * 100;
 
+    const rankInfo = this.profile.getRankInfo();
+    let scenarioProgress = 0;
+    if (this.runKind === 'scenario' && this.scenarioId) {
+      const sc = SCENARIO_MAP[this.scenarioId];
+      if (sc) {
+        scenarioProgress = Math.max(0, Math.min(1, this.player.x / sc.targetSurviveX));
+      }
+    }
+
     this.callbacks.onHudUpdate({
       phase: this.phase,
       mode: this.mode,
+      runKind: this.runKind,
+      scenarioId: this.scenarioId,
+      scenarioProgress,
+      scenarioBanner: this.getCurrentScenarioBanner(),
+      dailyDateKey: this.dailyDateKey,
       difficulty: this.difficulty,
+      marketTheme: getActiveMarketTheme(),
       awaitingLaunch: this.phase === 'playing' && this.awaitingLaunch && this.countdownRemainSec <= 0,
       countdownSec: this.countdownRemainSec > 0 ? Math.ceil(this.countdownRemainSec) : null,
       price: sample.price,
@@ -1637,6 +1946,13 @@ export class GameEngine {
       codexTotalCount: this.codex.getProgress().total,
       playerName: this.playerName,
       skinId: this.skinId,
+      rankIcon: rankInfo.current.icon,
+      rankName: rankInfo.current.name,
+      equippedTitle: this.profile.getEquippedTitle(),
+      newlyUnlockedAchievements: [...this.newlyUnlockedAchievements],
+      fudAlertSec: this.fudAlertSec,
+      fudAttackerName: this.fudAttackerName,
+      emoteCooldownSec: this.emoteCooldownSec,
     });
   }
 }

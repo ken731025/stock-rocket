@@ -2,6 +2,22 @@ export type GamePhase = 'menu' | 'playing' | 'paused' | 'gameover';
 
 export type GameMode = 'solo' | 'multi';
 
+export type RunKind = 'classic' | 'daily' | 'scenario';
+
+export type ScenarioId = 'covid_2020' | 'gme_2021' | 'ai_2024' | 'lehman_2008';
+
+export type MarketColorScheme = 'us' | 'tw';
+
+export type EmoteId = 'moon' | 'diamond' | 'panic' | 'laugh';
+
+export interface ActiveEmoteBubble {
+  playerId: string;
+  emoteId: EmoteId;
+  text: string;
+  life: number;
+  maxLife: number;
+}
+
 export type DifficultyId = 'retail' | 'trader' | 'wallstreet';
 
 export type SkinId =
@@ -33,7 +49,8 @@ export type PowerupKind =
   | 'DIVIDEND'
   | 'QE_EXPAND'
   | 'MAGNET'
-  | 'SLOW_MO';
+  | 'SLOW_MO'
+  | 'FUD_BOMB';
 
 export interface PowerupItem {
   id: number;
@@ -214,6 +231,7 @@ export interface RoomSnapshot {
   isHost: boolean;
   selfId: string;
   difficulty: DifficultyId;
+  brawlMode: boolean;
   members: RoomMember[];
   errorMessage: string;
 }
@@ -221,7 +239,13 @@ export interface RoomSnapshot {
 export interface HudSnapshot {
   phase: GamePhase;
   mode: GameMode;
+  runKind: RunKind;
+  scenarioId: ScenarioId | null;
+  scenarioProgress: number;
+  scenarioBanner: { title: string; subtitle: string } | null;
+  dailyDateKey: string;
   difficulty: DifficultyId;
+  marketTheme: MarketColorScheme;
   awaitingLaunch: boolean;
   countdownSec: number | null;
   price: number;
@@ -253,4 +277,11 @@ export interface HudSnapshot {
   codexTotalCount: number;
   playerName: string;
   skinId: SkinId;
+  rankIcon: string;
+  rankName: string;
+  equippedTitle: string | null;
+  newlyUnlockedAchievements: string[];
+  fudAlertSec: number;
+  fudAttackerName: string | null;
+  emoteCooldownSec: number;
 }

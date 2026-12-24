@@ -15,6 +15,13 @@
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/* 🇹🇼 台股配色模式（紅漲綠跌）全局動態連動 */
+:root[data-market-theme='tw'] {
+  --up-green: #ff3b5c;
+  --down-red: #00e676;
+  --border-glow: rgba(255, 59, 92, 0.38);
+}
+
 * {
   box-sizing: border-box;
   user-select: none;
@@ -1646,6 +1653,491 @@ button {
   color: #03150d;
 }
 
+/* ==================== V2.0 旗艦大改版樣式 ==================== */
+.start-top-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.start-top-meta .brand-badge {
+  margin-bottom: 0;
+}
+
+.market-theme-toggle {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: #10203a;
+  color: #e0f2fe;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.market-theme-toggle:hover {
+  border-color: var(--up-green);
+  background: #152b4c;
+}
+
+.theme-pill-btn {
+  font-size: 15px;
+}
+
+/* 首頁三模式 Tab */
+.mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.mode-tab {
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: #101b30;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.mode-tab.active {
+  border-color: var(--accent-cyan);
+  background: #102844;
+  color: #f8fafc;
+}
+
+.daily-panel {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: #111f38;
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  text-align: left;
+}
+
+.daily-panel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.daily-panel-title {
+  font-size: 13.5px;
+  color: #fef08a;
+}
+
+.daily-tag {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #2b200c;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde047;
+}
+
+.daily-panel-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.scenario-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.scenario-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: #101b30;
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.scenario-btn strong {
+  font-size: 12px;
+}
+
+.scenario-btn span {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.scenario-btn.active {
+  border-color: var(--accent-cyan);
+  background: #112a46;
+}
+
+.scenario-btn.scenario-extreme.active {
+  border-color: #ff2e88;
+  background: #30122a;
+}
+
+/* 多人互整大亂鬥開關＆快捷表情列 */
+.lobby-brawl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: #131c33;
+  border: 1px solid rgba(251, 113, 133, 0.35);
+}
+
+.brawl-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffe4e6;
+}
+
+.brawl-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.brawl-toggle-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: #1e293b;
+  color: #94a3b8;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.brawl-toggle-btn.active {
+  border-color: #fb7185;
+  background: #4c1125;
+  color: #fecdd3;
+}
+
+.multi-emote-bar {
+  position: fixed;
+  bottom: max(16px, calc(10px + env(safe-area-inset-bottom)));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 999px;
+  background: rgba(8, 14, 28, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  backdrop-filter: blur(8px);
+}
+
+.emote-btn {
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: #13223b;
+  color: #f8fafc;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.1s ease, border-color 0.15s ease;
+}
+
+.emote-btn:hover {
+  border-color: var(--accent-cyan);
+  transform: translateY(-1px);
+}
+
+.emote-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 成就解鎖 Toast */
+.achievement-toast {
+  position: fixed;
+  top: max(76px, calc(68px + env(safe-area-inset-top)));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #2a1d08 0%, #422b09 100%);
+  border: 1px solid #facc15;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 22px rgba(250, 204, 21, 0.35);
+  color: #fef08a;
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 排行榜三分類 & 圖鑑成就分頁 */
+.lb-scope-tabs,
+.codex-mode-tabs {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.lb-scope-tabs {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.codex-mode-tabs {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.lb-scope-tab,
+.codex-mode-tab {
+  padding: 8px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  background: #101b30;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lb-scope-tab.active,
+.codex-mode-tab.active {
+  border-color: var(--accent-gold);
+  background: #27200e;
+  color: #fef08a;
+}
+
+.lb-row.is-self {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+/* 段位與成就列表 */
+.achievements-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+.rank-banner-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #111d36;
+  border: 1px solid rgba(251, 191, 36, 0.42);
+}
+
+.rank-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.rank-title-big {
+  font-size: 17px;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.rank-xp-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+  margin: 6px 0;
+}
+
+.rank-xp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #facc15);
+  border-radius: 999px;
+}
+
+.rank-sub-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.achievements-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ach-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: #101b30;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.ach-item.locked {
+  opacity: 0.56;
+}
+
+.ach-item.equipped {
+  border-color: #00ff88;
+  background: #0d2a23;
+}
+
+.ach-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ach-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.ach-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.ach-equip-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: #122742;
+  color: #bae6fd;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ach-equip-btn.equipped {
+  border-color: #00ff88;
+  background: #00ff88;
+  color: #03150d;
+}
+
+/* 結算評級、歷史真相卡＆戰報圖卡預覽 */
+.go-badges-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.go-badges-row .new-record-pill {
+  margin: 0;
+}
+
+.go-grade-pill {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #13223b;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 900;
+  color: #38bdf8;
+}
+
+.history-fact-card {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #151b33;
+  border: 1px solid rgba(192, 132, 252, 0.42);
+  text-align: left;
+}
+
+.history-fact-tag {
+  font-size: 11px;
+  font-weight: 800;
+  color: #d8b4fe;
+  margin-bottom: 3px;
+}
+
+.history-fact-title {
+  display: block;
+  font-size: 13.5px;
+  color: #ffffff;
+  margin-bottom: 4px;
+}
+
+.history-fact-body {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+.share-trigger-btn {
+  border-color: rgba(192, 132, 252, 0.55);
+  background: #23153c;
+  color: #f3e8ff;
+}
+
+.share-card-modal {
+  max-width: 460px;
+}
+
+.share-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.share-preview-canvas {
+  width: 100%;
+  max-width: 340px;
+  height: auto;
+  border-radius: 14px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.share-status-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .lobby-section {
   display: flex;
   flex-direction: column;
@@ -2211,49 +2703,49 @@ button {
 /* 手機直立與較矮視窗（含 iPhone 內建瀏覽器 / 分屏） */
 @media (max-width: 600px), (max-height: 740px) {
   .modal-card {
-    padding: 16px 15px;
+    padding: 12px 13px;
     border-radius: 16px;
   }
 
   .brand-badge,
   .crash-badge {
     font-size: 10px;
-    padding: 3px 10px;
-    margin-bottom: 6px;
+    padding: 3px 9px;
+    margin-bottom: 4px;
   }
 
   .game-title {
-    font-size: clamp(26px, 7.2vw, 38px);
+    font-size: clamp(24px, 7vw, 34px);
   }
 
   .game-subtitle {
-    margin: 6px 0 12px;
-    font-size: 12.5px;
-    line-height: 1.4;
+    margin: 3px 0 7px;
+    font-size: 11.5px;
+    line-height: 1.3;
   }
 
   .controls-grid {
     grid-template-columns: repeat(2, 1fr);
-    gap: 7px;
-    margin-bottom: 12px;
+    gap: 5px;
+    margin-bottom: 8px;
   }
 
   .control-item {
-    gap: 8px;
-    padding: 8px 9px;
-    border-radius: 10px;
+    gap: 7px;
+    padding: 6px 8px;
+    border-radius: 9px;
   }
 
   .control-icon {
-    width: 28px;
-    height: 28px;
-    font-size: 13px;
-    border-radius: 7px;
+    width: 24px;
+    height: 24px;
+    font-size: 12px;
+    border-radius: 6px;
   }
 
   .control-title {
-    font-size: 12px;
-    line-height: 1.25;
+    font-size: 11.5px;
+    line-height: 1.2;
   }
 
   .control-desc {
@@ -2261,11 +2753,11 @@ button {
   }
 
   .difficulty-section {
-    margin-bottom: 10px;
+    margin-bottom: 4px;
   }
 
   .player-name-bar {
-    margin-bottom: 9px;
+    margin-bottom: 7px;
     padding: 3px 5px 3px 4px;
     gap: 6px;
   }
@@ -2316,6 +2808,46 @@ button {
     margin-bottom: 6px;
   }
 
+  .mode-tabs {
+    margin-bottom: 6px;
+    gap: 5px;
+  }
+
+  .mode-tab {
+    padding: 5px 2px;
+    font-size: 11px;
+  }
+
+  .daily-panel {
+    padding: 8px 10px;
+  }
+
+  .daily-panel-desc {
+    font-size: 10.5px;
+  }
+
+  .scenario-btn {
+    padding: 6px 8px;
+  }
+
+  .scenario-btn strong {
+    font-size: 11px;
+  }
+
+  .scenario-btn span {
+    font-size: 9.5px;
+  }
+
+  .multi-emote-bar {
+    gap: 4px;
+    padding: 4px 5px;
+  }
+
+  .emote-btn {
+    padding: 5px 7px;
+    font-size: 11px;
+  }
+
   /* 維持橫排 3 欄，大幅節省手機垂直空間 */
   .difficulty-group {
     grid-template-columns: repeat(3, 1fr);
@@ -2323,26 +2855,26 @@ button {
   }
 
   .diff-btn {
-    padding: 8px 4px;
-    border-radius: 10px;
+    padding: 6px 4px;
+    border-radius: 9px;
   }
 
   .diff-btn strong {
-    font-size: 12px;
+    font-size: 11.5px;
   }
 
   .diff-btn span {
-    font-size: 10px;
+    font-size: 9.5px;
   }
 
   .start-footer {
-    gap: 7px;
-    padding-top: 10px;
+    gap: 6px;
+    padding-top: 8px;
   }
 
   .primary-btn {
-    padding: 12px 16px;
-    font-size: 15px;
+    padding: 10px 14px;
+    font-size: 14.5px;
   }
 
   .secondary-btn {

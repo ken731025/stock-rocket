@@ -1,10 +1,12 @@
 import { GAME_CONFIG } from './config';
+import { getActiveMarketPalette } from './marketTheme';
 import { getGateRect, getMineCurrentY } from './obstacles';
 import type { Particle } from './particles';
 import { POWERUP_META } from './powerups';
 import { drawPilotSprite, getSkinById } from './skins';
 import type {
   ActiveBuffs,
+  ActiveEmoteBubble,
   FloatingText,
   GameMode,
   Obstacle,
@@ -24,6 +26,7 @@ export interface RenderContextState {
   mode: GameMode;
   localPlayerColor: string;
   localSkinId: SkinId;
+  selfId: string;
   selfSpotlightAlpha: number;
   isCountdown: boolean;
   corridorScale: number;
@@ -35,6 +38,9 @@ export interface RenderContextState {
   obstacles: readonly Obstacle[];
   powerups: readonly PowerupItem[];
   floatingTexts: readonly FloatingText[];
+  emoteBubbles: readonly ActiveEmoteBubble[];
+  fudAlertSec: number;
+  fudAttackerName: string | null;
   remotePlayers: readonly RemotePlayerState[];
   player: PlayerState;
   currentSample: TrackSample;
@@ -128,13 +134,19 @@ export class GameRenderer {
       this.drawRocketPilot(state, worldToScreenX, worldToScreenY);
     }
 
-    // 4.5 吃到道具／免死觸發時的上升發光飄字
+    // 4.5 吃到道具／免死觸發時的上升發光飄字 & 多人即時表情彈幕氣泡
     if (state.floatingTexts.length > 0) {
       this.drawFloatingTexts(state.floatingTexts, worldToScreenX, worldToScreenY);
     }
+    if (state.emoteBubbles.length > 0) {
+      this.drawEmoteBubbles(state, worldToScreenX, worldToScreenY);
+    }
 
-    // 4.8 全螢幕速度線（⚡ 槓桿衝刺）或子彈時間淡冰藍框（🐢 慢動作）
+    // 4.8 全螢幕速度線（⚡ 槓桿衝刺）、子彈時間淡冰藍框（🐢 慢動作）或多人假利空干擾警報
     this.drawBuffScreenEffects(state);
+    if (state.fudAlertSec > 0) {
+      this.drawFudGlitchOverlay(state);
+    }
 
     // 5. 價格軸現價浮動標籤（最上層避免被遮罩蓋住）
     this.drawLivePriceTag(state, worldToScreenY);
@@ -227,10 +239,8 @@ export class GameRenderer {
       const sx = toSX(p.x);
       if (sx < -20 || sx > width + 20) continue;
       const bh = p.volume * barMaxH;
-      ctx.fillStyle =
-        p.trend === 'up'
-          ? 'rgba(0, 255, 136, 0.08)'
-          : 'rgba(255, 51, 102, 0.09)';
+      const palette = getActiveMarketPalette();
+      ctx.fillStyle = p.trend === 'up' ? palette.upFill : palette.downFill;
       ctx.fillRect(sx - 6, height - bh, 12, bh);
     }
   }
@@ -243,8 +253,9 @@ export class GameRenderer {
   ): void {
     const { ctx } = this;
     const { width, height, corridorScale } = state;
+    const palette = getActiveMarketPalette();
 
-    // A. 通道內部分段光帶填充（上漲淡綠、下跌淡紅；套用 QE 擴張係數）
+    // A. 通道內部分段光帶填充（依美股／台股動態配色；套用 QE 擴張係數）
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
       const b = pts[i + 1];
@@ -264,7 +275,7 @@ export class GameRenderer {
       ctx.lineTo(ax, aBot);
       ctx.closePath();
 
-      ctx.fillStyle = b.trend === 'up' ? GAME_CONFIG.colors.upFill : GAME_CONFIG.colors.downFill;
+      ctx.fillStyle = b.trend === 'up' ? palette.upFill : palette.downFill;
       ctx.fill();
     }
 
@@ -406,6 +417,7 @@ export class GameRenderer {
       const bx = toSX(b.x);
       const by = toSY(b.y + sign * b.halfWidth * corridorScale);
 
+      const palette = getActiveMarketPalette();
       const isUp = b.trend === 'up';
       const glowColor =
         alertMix > 0.25
@@ -415,8 +427,8 @@ export class GameRenderer {
             : qeActive
               ? 'rgba(0, 255, 168, 0.42)'
               : isUp
-                ? 'rgba(0, 255, 136, 0.28)'
-                : 'rgba(255, 51, 102, 0.32)';
+                ? palette.upGlow.replace('0.55', '0.28').replace('0.58', '0.32')
+                : palette.downGlow.replace('0.58', '0.32').replace('0.52', '0.28');
       const coreColor =
         alertMix > 0.35
           ? '#ff5277'
@@ -425,8 +437,8 @@ export class GameRenderer {
             : qeActive
               ? '#4dffb8'
               : isUp
-                ? 'rgba(74, 255, 178, 0.9)'
-                : 'rgba(255, 92, 132, 0.92)';
+                ? palette.upMain
+                : palette.downMain;
 
       // 外光暈層
       ctx.beginPath();
@@ -479,14 +491,13 @@ export class GameRenderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 現價參考水平虛線
+    // 現價參考水平虛線（動態連動美股／台股配色）
+    const palette = getActiveMarketPalette();
     const liveY = toSY(state.currentSample.centerY);
     ctx.save();
     ctx.setLineDash([4, 5]);
     ctx.strokeStyle =
-      state.currentSample.trend === 'up'
-        ? 'rgba(0, 255, 136, 0.34)'
-        : 'rgba(255, 51, 102, 0.36)';
+      state.currentSample.trend === 'up' ? palette.upGlow : palette.downGlow;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(state.playerScreenX, liveY);
@@ -494,7 +505,7 @@ export class GameRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // 股票折線（上漲霓虹綠往右上延伸、下跌霓虹紅往右下延伸）
+    // 股票折線（動態切換美股綠漲紅跌／台股紅漲綠跌）
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
       const b = pts[i + 1];
@@ -508,7 +519,7 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.lineTo(bx, by);
-      ctx.strokeStyle = isUp ? GAME_CONFIG.colors.upGlow : GAME_CONFIG.colors.downGlow;
+      ctx.strokeStyle = isUp ? palette.upGlow : palette.downGlow;
       ctx.lineWidth = 9;
       ctx.stroke();
 
@@ -516,7 +527,7 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.lineTo(bx, by);
-      ctx.strokeStyle = isUp ? GAME_CONFIG.colors.upMain : GAME_CONFIG.colors.downMain;
+      ctx.strokeStyle = isUp ? palette.upMain : palette.downMain;
       ctx.lineWidth = 3.2;
       ctx.stroke();
 
@@ -536,7 +547,7 @@ export class GameRenderer {
       if (prev.trend !== next.trend) {
         const sx = toSX(prev.x);
         const sy = toSY(prev.y);
-        ctx.fillStyle = next.trend === 'up' ? GAME_CONFIG.colors.upMain : GAME_CONFIG.colors.downMain;
+        ctx.fillStyle = next.trend === 'up' ? palette.upMain : palette.downMain;
         ctx.beginPath();
         ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
         ctx.fill();
@@ -546,7 +557,7 @@ export class GameRenderer {
     // 目前市場基準點游標
     const dotX = state.playerScreenX;
     ctx.fillStyle =
-      state.currentSample.trend === 'up' ? GAME_CONFIG.colors.upMain : GAME_CONFIG.colors.downMain;
+      state.currentSample.trend === 'up' ? palette.upMain : palette.downMain;
     ctx.beginPath();
     ctx.arc(dotX, liveY, 4.5, 0, Math.PI * 2);
     ctx.fill();
@@ -1291,12 +1302,120 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  private drawEmoteBubbles(
+    state: RenderContextState,
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    const { emoteBubbles, selfId, player, remotePlayers } = state;
+
+    for (const bubble of emoteBubbles) {
+      let sx = 0;
+      let sy = 0;
+      if (bubble.playerId === selfId || bubble.playerId === 'local') {
+        sx = toSX(player.x);
+        sy = toSY(player.y) - 56;
+      } else {
+        const rp = remotePlayers.find((r) => r.id === bubble.playerId);
+        if (!rp || !rp.alive) continue;
+        sx = toSX(rp.x);
+        sy = toSY(rp.y) - 54;
+      }
+
+      const age = bubble.maxLife - bubble.life;
+      const popScale = age < 0.16 ? 0.65 + (age / 0.16) * 0.42 : 1;
+      const alpha = bubble.life < 0.45 ? Math.max(0, bubble.life / 0.45) : 1;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(sx, sy - age * 8);
+      ctx.scale(popScale, popScale);
+
+      ctx.font = '800 12px "Noto Sans TC", "Space Grotesk", sans-serif';
+      const tw = ctx.measureText(bubble.text).width;
+      const pw = tw + 20;
+      const ph = 26;
+
+      ctx.fillStyle = 'rgba(10, 17, 34, 0.92)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-pw * 0.5, -ph, pw, ph, 13);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(bubble.text, 0, -ph * 0.5 + 0.5);
+      ctx.restore();
+    }
+  }
+
+  private drawFudGlitchOverlay(state: RenderContextState): void {
+    const { ctx } = this;
+    const { width, height, timeSec, fudAlertSec, fudAttackerName } = state;
+    const pulse = 0.55 + 0.45 * Math.sin(timeSec * 20);
+    const fade = Math.min(1, fudAlertSec / 0.6);
+
+    ctx.save();
+    ctx.globalAlpha = fade;
+
+    // 四周粉紅霓虹干擾光邊框（不遮擋通道中央，公平又刺激）
+    const grad = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.5,
+      Math.min(width, height) * 0.34,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.68
+    );
+    grad.addColorStop(0, 'rgba(255, 45, 110, 0)');
+    grad.addColorStop(1, `rgba(255, 45, 110, ${0.28 * pulse})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    // 輕微掃描干擾條
+    ctx.fillStyle = `rgba(251, 113, 133, ${0.09 * pulse})`;
+    for (let i = 0; i < 4; i++) {
+      const y = ((timeSec * 240 + i * 190) % (height + 40)) - 20;
+      ctx.fillRect(0, y, width, 3);
+    }
+
+    // 底部假新聞快訊跑馬條
+    const barW = Math.min(width - 32, 460);
+    const barH = 32;
+    const bx = (width - barW) * 0.5;
+    const by = height - 92;
+
+    ctx.fillStyle = 'rgba(60, 8, 28, 0.9)';
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, barW, barH, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffe4e6';
+    ctx.font = '800 12.5px "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const attacker = fudAttackerName || '對手';
+    ctx.fillText(`💣 突發假利空！${attacker} 散布市場恐慌新聞！`, width * 0.5, by + barH * 0.5);
+    ctx.restore();
+  }
+
   private drawLivePriceTag(
     state: RenderContextState,
     toSY: (wy: number) => number
   ): void {
     const { ctx } = this;
     const { width, height, currentSample } = state;
+    const palette = getActiveMarketPalette();
     const sy = Math.max(76, Math.min(height - 26, toSY(currentSample.centerY)));
     const tagW = 64;
     const tagH = 22;
@@ -1305,7 +1424,7 @@ export class GameRenderer {
     const isUp = currentSample.trend === 'up';
 
     ctx.save();
-    ctx.fillStyle = isUp ? '#00d974' : '#ff2e63';
+    ctx.fillStyle = isUp ? palette.upMain : palette.downMain;
     ctx.beginPath();
     ctx.roundRect(x, y, tagW, tagH, 5);
     ctx.fill();

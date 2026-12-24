@@ -1,9 +1,11 @@
 import { DIFFICULTY_PRESETS, GAME_CONFIG } from './config';
 import { createSeededRng } from './prng';
+import { SCENARIO_MAP, getScenarioPhaseAt, type HistoricalScenario } from './scenarios';
 import type {
   DifficultyId,
   DifficultyPreset,
   MarketEventType,
+  ScenarioId,
   TrackPoint,
   TrackSample,
   TrendDirection,
@@ -13,6 +15,7 @@ export interface GeneratorOptions {
   difficulty?: DifficultyId;
   rng?: () => number;
   seed?: number;
+  scenarioId?: ScenarioId | null;
 }
 
 /**
@@ -44,6 +47,7 @@ export class StockMarketGenerator {
   private whipsawSign = 1;
   private currentHalfWidth: number;
   private estimatedScrollSpeed: number;
+  private activeScenario: HistoricalScenario | null = null;
 
   constructor(options: GeneratorOptions = {}) {
     this.preset = DIFFICULTY_PRESETS[options.difficulty ?? 'trader'];
@@ -51,11 +55,16 @@ export class StockMarketGenerator {
       options.rng ?? (options.seed !== undefined ? createSeededRng(options.seed) : Math.random);
     this.currentHalfWidth = this.preset.startHalfWidth;
     this.estimatedScrollSpeed = this.preset.baseScrollSpeed;
-    this.reset(options.difficulty ?? 'trader', options.seed);
+    this.reset(options.difficulty ?? 'trader', options.seed, options.scenarioId ?? null);
   }
 
-  public reset(difficulty: DifficultyId = this.preset.id, seed?: number): void {
+  public reset(
+    difficulty: DifficultyId = this.preset.id,
+    seed?: number,
+    scenarioId: ScenarioId | null = null
+  ): void {
     this.preset = DIFFICULTY_PRESETS[difficulty];
+    this.activeScenario = scenarioId ? SCENARIO_MAP[scenarioId] ?? null : null;
     if (seed !== undefined) {
       this.rng = createSeededRng(seed);
     }
@@ -238,20 +247,48 @@ export class StockMarketGenerator {
       return;
     }
 
-    // 切換市場事件狀態機
-    this.eventSegmentsLeft--;
-    if (this.eventSegmentsLeft <= 0) {
-      this.pickNextMarketEvent(prev.price);
-    }
-
     const { minUpSlope, maxDownSlope } = getFeasibleSlopeBounds(
       Math.max(scrollSpeed, this.estimatedScrollSpeed)
     );
 
-    // 依照當前市場事件決定目標斜率
-    this.slopeHoldSegments--;
-    if (this.slopeHoldSegments <= 0) {
-      this.pickTargetSlope(minUpSlope, maxDownSlope, prev.price);
+    const scenarioPhase = this.activeScenario
+      ? getScenarioPhaseAt(this.activeScenario, nextX)
+      : null;
+
+    if (scenarioPhase) {
+      // 真實金融史名場面劇本波段驅動
+      this.currentEvent = scenarioPhase.eventType;
+      this.slopeHoldSegments--;
+      if (this.slopeHoldSegments <= 0) {
+        if (scenarioPhase.eventType === 'WHIPSAW') {
+          this.whipsawSign = -this.whipsawSign;
+          const mag = 0.56 + this.rng() * 0.28;
+          this.targetSlope =
+            this.whipsawSign < 0 ? minUpSlope * mag : maxDownSlope * mag;
+          this.slopeHoldSegments = 4 + Math.floor(this.rng() * 3);
+        } else {
+          const bias = scenarioPhase.slopeBias;
+          const jitter = (this.rng() - 0.5) * 0.25;
+          const desired = bias + jitter;
+          this.targetSlope =
+            desired < 0
+              ? minUpSlope * Math.min(0.92, Math.abs(desired))
+              : maxDownSlope * Math.min(0.92, desired);
+          this.slopeHoldSegments = 4 + Math.floor(this.rng() * 4);
+        }
+      }
+    } else {
+      // 切換市場事件狀態機
+      this.eventSegmentsLeft--;
+      if (this.eventSegmentsLeft <= 0) {
+        this.pickNextMarketEvent(prev.price);
+      }
+
+      // 依照當前市場事件決定目標斜率
+      this.slopeHoldSegments--;
+      if (this.slopeHoldSegments <= 0) {
+        this.pickTargetSlope(minUpSlope, maxDownSlope, prev.price);
+      }
     }
 
     // 軟底價護盤保護：避免股價跌到接近 0，觸底時自動轉多頭反彈

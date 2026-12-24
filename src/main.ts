@@ -1,8 +1,22 @@
 import './style.css';
+import { ACHIEVEMENTS, evaluateRunGrade } from './game/achievements';
 import { DIFFICULTY_PRESETS, GAME_CONFIG, MARKET_EVENTS } from './game/config';
 import { GameEngine } from './game/engine';
+import {
+  fetchDailyLeaderboard,
+  fetchGlobalLeaderboard,
+  getLocalVisitorId,
+  type CloudLeaderboardEntry,
+} from './game/globalLeaderboard';
 import { formatRecordDateTime, pickRandomTraderName } from './game/leaderboard';
+import { MARKET_PALETTES } from './game/marketTheme';
 import { buildInviteUrl, getInviteRoomCodeFromUrl } from './game/multiplayer';
+import { SCENARIO_MAP, getTodayDailyDateKey } from './game/scenarios';
+import {
+  renderShareCardCanvas,
+  shareOrDownloadCard,
+  type ShareCardPayload,
+} from './game/shareCard';
 import { SKIN_CATALOG, drawPilotSprite, getSkinById } from './game/skins';
 import {
   KNOWLEDGE_CARDS,
@@ -12,7 +26,15 @@ import {
   type KnowledgeCategory,
   type QuizQuestion,
 } from './game/stockKnowledge';
-import type { DifficultyId, HudSnapshot, RoomSnapshot, SkinId } from './game/types';
+import type {
+  DifficultyId,
+  EmoteId,
+  HudSnapshot,
+  RoomSnapshot,
+  RunKind,
+  ScenarioId,
+  SkinId,
+} from './game/types';
 
 function formatTime(totalSec: number): string {
   const sec = Math.max(0, Math.floor(totalSec));
@@ -61,6 +83,8 @@ const spectateTarget = getEl<HTMLElement>('spectate-target');
 const buffBar = getEl<HTMLDivElement>('buff-bar');
 const multiLiveBoard = getEl<HTMLElement>('multi-live-board');
 const multiLiveList = getEl<HTMLDivElement>('multi-live-list');
+const multiEmoteBar = getEl<HTMLDivElement>('multi-emote-bar');
+const achievementToast = getEl<HTMLDivElement>('achievement-toast');
 
 // Overlays
 const overlayStart = getEl<HTMLElement>('overlay-start');
@@ -68,6 +92,7 @@ const overlayLobby = getEl<HTMLElement>('overlay-lobby');
 const overlaySkins = getEl<HTMLElement>('overlay-skins');
 const overlayLeaderboard = getEl<HTMLElement>('overlay-leaderboard');
 const overlayCodex = getEl<HTMLElement>('overlay-codex');
+const overlayShare = getEl<HTMLElement>('overlay-share');
 const overlayQuiz = getEl<HTMLElement>('overlay-quiz');
 const overlayPause = getEl<HTMLElement>('overlay-pause');
 const overlayGameOver = getEl<HTMLElement>('overlay-gameover');
@@ -77,6 +102,13 @@ const inputStartName = getEl<HTMLInputElement>('input-start-name');
 const btnRandomName = getEl<HTMLButtonElement>('btn-random-name');
 const btnOpenSkins = getEl<HTMLButtonElement>('btn-open-skins');
 const btnLobbySkins = getEl<HTMLButtonElement>('btn-lobby-skins');
+const btnMarketTheme = getEl<HTMLButtonElement>('btn-market-theme');
+const btnStartMarketTheme = getEl<HTMLButtonElement>('btn-start-market-theme');
+const panelModeClassic = getEl<HTMLDivElement>('panel-mode-classic');
+const panelModeDaily = getEl<HTMLDivElement>('panel-mode-daily');
+const panelModeScenario = getEl<HTMLDivElement>('panel-mode-scenario');
+const dailyDateLabel = getEl<HTMLSpanElement>('daily-date-label');
+const btnStartLabel = getEl<HTMLSpanElement>('btn-start-label');
 const startSkinPreview = getEl<HTMLCanvasElement>('start-skin-preview');
 const skinStageCanvas = getEl<HTMLCanvasElement>('skin-stage-canvas');
 const btnSkinTestThrust = getEl<HTMLButtonElement>('btn-skin-test-thrust');
@@ -88,13 +120,24 @@ const btnSkinsDone = getEl<HTMLButtonElement>('btn-skins-done');
 const quoteTicker = getEl<HTMLButtonElement>('quote-ticker');
 const quoteText = getEl<HTMLSpanElement>('quote-text');
 
-// 股海知識圖鑑 & 快問快答元素
+// 股海知識圖鑑 ＆ 段位成就元素
+const codexHeaderArea = getEl<HTMLDivElement>('codex-header-area');
 const codexProgressText = getEl<HTMLSpanElement>('codex-progress-text');
 const codexProgressFill = getEl<HTMLDivElement>('codex-progress-fill');
 const codexList = getEl<HTMLDivElement>('codex-list');
+const achievementsPanel = getEl<HTMLDivElement>('achievements-panel');
+const rankBannerCard = getEl<HTMLDivElement>('rank-banner-card');
+const achievementsList = getEl<HTMLDivElement>('achievements-list');
 const btnOpenCodex = getEl<HTMLButtonElement>('btn-open-codex');
 const btnCodexQuiz = getEl<HTMLButtonElement>('btn-codex-quiz');
 const btnCodexClose = getEl<HTMLButtonElement>('btn-codex-close');
+
+// 戰報圖卡分享彈窗元素
+const sharePreviewCanvas = getEl<HTMLCanvasElement>('share-preview-canvas');
+const shareStatusHint = getEl<HTMLParagraphElement>('share-status-hint');
+const btnShareCard = getEl<HTMLButtonElement>('btn-share-card');
+const btnShareDownload = getEl<HTMLButtonElement>('btn-share-download');
+const btnShareClose = getEl<HTMLButtonElement>('btn-share-close');
 
 const quizBadge = getEl<HTMLDivElement>('quiz-badge');
 const quizHeading = getEl<HTMLElement>('quiz-heading');
@@ -119,7 +162,11 @@ const btnQuizRevive = getEl<HTMLButtonElement>('btn-quiz-revive');
 // Game Over 數據
 const goBadge = getEl<HTMLElement>('go-badge');
 const goReason = getEl<HTMLElement>('go-reason');
+const goGradePill = getEl<HTMLSpanElement>('go-grade-pill');
 const goNewRecord = getEl<HTMLElement>('go-new-record');
+const goHistoryCard = getEl<HTMLDivElement>('go-history-card');
+const goHistoryTitle = getEl<HTMLElement>('go-history-title');
+const goHistoryBody = getEl<HTMLParagraphElement>('go-history-body');
 const goMultiPanel = getEl<HTMLDivElement>('go-multi-panel');
 const goMultiStandings = getEl<HTMLDivElement>('go-multi-standings');
 const goScore = getEl<HTMLElement>('go-score');
@@ -143,6 +190,7 @@ const btnCopyInvite = getEl<HTMLButtonElement>('btn-copy-invite');
 const lobbyDiffControls = getEl<HTMLDivElement>('lobby-diff-controls');
 const lobbyDiffReadonly = getEl<HTMLDivElement>('lobby-diff-readonly');
 const lobbyDiffLabel = getEl<HTMLElement>('lobby-diff-label');
+const btnLobbyBrawl = getEl<HTMLButtonElement>('btn-lobby-brawl');
 const lobbyMemberCount = getEl<HTMLSpanElement>('lobby-member-count');
 const lobbyMembersList = getEl<HTMLDivElement>('lobby-members-list');
 const lobbyStatusMsg = getEl<HTMLDivElement>('lobby-status-msg');
@@ -151,7 +199,9 @@ const lobbyWaitPill = getEl<HTMLDivElement>('lobby-wait-pill');
 const btnLobbyClose = getEl<HTMLButtonElement>('btn-lobby-close');
 
 // Leaderboard 元素
+const lbDiffFilterRow = getEl<HTMLDivElement>('lb-diff-filter-row');
 const leaderboardList = getEl<HTMLDivElement>('leaderboard-list');
+const btnLbRefresh = getEl<HTMLButtonElement>('btn-lb-refresh');
 const btnLbClear = getEl<HTMLButtonElement>('btn-lb-clear');
 const btnLbClose = getEl<HTMLButtonElement>('btn-lb-close');
 
@@ -169,19 +219,28 @@ const btnGoLeaderboard = getEl<HTMLButtonElement>('btn-go-leaderboard');
 const btnMenu = getEl<HTMLButtonElement>('btn-menu');
 
 let lastEventClass = 'event-normal';
+let currentLbScope: 'global' | 'daily' | 'local' = 'global';
 let currentLbFilter: DifficultyId | 'all' = 'all';
+let currentCodexView: 'codex' | 'achievements' = 'codex';
 let currentCodexFilter: KnowledgeCategory | 'all' = 'all';
+let selectedRunTab: RunKind = 'classic';
+let selectedScenarioId: ScenarioId = 'covid_2020';
 let clearConfirmPending = false;
 let lobbyModalOpen = false;
 let skinsModalOpen = false;
 let skinsReturnTarget: 'start' | 'lobby' = 'start';
 let leaderboardModalOpen = false;
 let codexModalOpen = false;
+let shareModalOpen = false;
 let quizModalOpen = false;
 let activeQuiz: QuizQuestion | null = null;
 let activeQuizIsRevive = false;
 let activeQuizWonRevive = false;
 let lastKnownPhase: HudSnapshot['phase'] = 'menu';
+let lastHudSnapshot: HudSnapshot | null = null;
+let lastSharePayload: ShareCardPayload | null = null;
+let lastAchToastSignature = '';
+let achToastTimer: number | null = null;
 let quoteIndex = Math.floor(Math.random() * TRADER_QUOTES.length);
 
 interface StageSpark {
@@ -257,11 +316,90 @@ function syncAudioButtons(bgmOn: boolean, sfxOn: boolean): void {
   btnSfx.title = sfxOn ? '關閉遊戲音效 (M)' : '開啟遊戲音效 (M)';
 }
 
-function renderLeaderboard(): void {
+function renderCloudRows(
+  entries: CloudLeaderboardEntry[],
+  emptyText: string,
+  offline: boolean
+): void {
+  if (offline) {
+    leaderboardList.innerHTML =
+      '<div class="lb-empty">目前無法連線至全服排行榜，請檢查網路或切至「📱 本機紀錄」檢視。</div>';
+    return;
+  }
+  if (entries.length === 0) {
+    leaderboardList.innerHTML = `<div class="lb-empty">${escapeHtml(emptyText)}</div>`;
+    return;
+  }
+
+  const selfVisitorId = getLocalVisitorId();
+  leaderboardList.innerHTML = entries
+    .map((rec, idx) => {
+      const rank = idx + 1;
+      const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+      const skin = getSkinById(rec.skinId);
+      const diffLabel = DIFFICULTY_PRESETS[rec.difficulty]?.label ?? rec.difficulty;
+      const isSelf = rec.visitorId === selfVisitorId;
+      const dateStr = formatRecordDateTime(new Date(rec.playedAtMs).toISOString());
+
+      return `
+        <div class="lb-row ${rank === 1 ? 'rank-1' : ''} ${isSelf ? 'is-self' : ''}">
+          <div class="lb-rank">${medal}</div>
+          <div class="lb-main">
+            <div class="lb-top-line">
+              <span class="mono lb-score">${rec.score.toLocaleString()}</span>
+              <span class="lb-pill">${skin.badge} ${escapeHtml(rec.playerName)}${isSelf ? '（你）' : ''}</span>
+              <span class="lb-pill">${rec.rankIcon} ${escapeHtml(rec.rankName)}</span>
+              ${rec.titleText ? `<span class="lb-pill mode-multi">${escapeHtml(rec.titleText)}</span>` : ''}
+            </div>
+            <div class="lb-meta">
+              <span class="lb-pill diff-${rec.difficulty}">${escapeHtml(diffLabel)}</span>
+              <span>最高 $${rec.peakPrice.toFixed(2)}</span>
+              <span>倍率 x${rec.maxCombo.toFixed(1)}</span>
+              <span>存活 ${formatTime(rec.elapsedSec)}</span>
+            </div>
+          </div>
+          <div class="lb-date">${dateStr}</div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+async function renderLeaderboard(forceRefresh = false): Promise<void> {
+  const isLocal = currentLbScope === 'local';
+  const isDaily = currentLbScope === 'daily';
+
+  lbDiffFilterRow.classList.toggle('hidden', isDaily);
+  btnLbClear.classList.toggle('hidden', !isLocal);
+  btnLbRefresh.classList.toggle('hidden', isLocal);
+
+  if (currentLbScope === 'global') {
+    leaderboardList.innerHTML = '<div class="lb-empty">正在載入全球全服英雄榜…</div>';
+    const res = await fetchGlobalLeaderboard(currentLbFilter, forceRefresh);
+    renderCloudRows(
+      res.entries,
+      '目前尚無全服成績，快成為全球第一位上榜的股海傳奇！',
+      res.offline
+    );
+    return;
+  }
+
+  if (currentLbScope === 'daily') {
+    const today = getTodayDailyDateKey();
+    leaderboardList.innerHTML = `<div class="lb-empty">正在載入 ${today} 今日統一挑戰榜…</div>`;
+    const res = await fetchDailyLeaderboard(today, forceRefresh);
+    renderCloudRows(
+      res.entries,
+      `${today} 今日挑戰盤還沒人登榜，馬上起飛搶下今日股神！`,
+      res.offline
+    );
+    return;
+  }
+
   const records = engine.getLeaderboardRecords(currentLbFilter);
   if (records.length === 0) {
     leaderboardList.innerHTML =
-      '<div class="lb-empty">目前還沒有高分紀錄，快起飛創下第一筆歷史成績吧！</div>';
+      '<div class="lb-empty">目前還沒有本機高分紀錄，快起飛創下第一筆歷史成績吧！</div>';
     return;
   }
 
@@ -330,6 +468,11 @@ function syncRoomUi(snap: RoomSnapshot): void {
     lobbyDiffReadonly.classList.toggle('hidden', snap.isHost);
     lobbyDiffLabel.textContent = DIFFICULTY_PRESETS[snap.difficulty].label;
 
+    btnLobbyBrawl.disabled = !snap.isHost;
+    btnLobbyBrawl.classList.toggle('active', snap.brawlMode);
+    btnLobbyBrawl.setAttribute('aria-pressed', String(snap.brawlMode));
+    btnLobbyBrawl.textContent = snap.brawlMode ? '已開啟' : '已關閉';
+
     lobbyDiffButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.lobbyDiff === snap.difficulty);
     });
@@ -360,8 +503,33 @@ function syncRoomUi(snap: RoomSnapshot): void {
   }
 }
 
+function showAchievementToast(messages: string[]): void {
+  if (messages.length === 0) return;
+  const sig = messages.join('|');
+  if (sig === lastAchToastSignature) return;
+  lastAchToastSignature = sig;
+
+  achievementToast.textContent = `🏆 ${messages.join(' ・ ')}`;
+  achievementToast.classList.remove('hidden');
+  if (achToastTimer !== null) {
+    clearTimeout(achToastTimer);
+  }
+  achToastTimer = window.setTimeout(() => {
+    achievementToast.classList.add('hidden');
+  }, 4200);
+}
+
+function syncMarketThemeButtons(scheme: HudSnapshot['marketTheme']): void {
+  const pal = MARKET_PALETTES[scheme];
+  btnMarketTheme.textContent = scheme === 'tw' ? '🇹🇼' : '🇺🇸';
+  btnStartMarketTheme.textContent = pal.shortLabel;
+}
+
 function syncHud(snap: HudSnapshot): void {
   lastKnownPhase = snap.phase;
+  lastHudSnapshot = snap;
+  syncMarketThemeButtons(snap.marketTheme);
+
   // 股價與漲跌幅
   hudPrice.textContent = `$${snap.price.toFixed(2)}`;
   const isPositive = snap.changePct >= 0;
@@ -374,20 +542,31 @@ function syncHud(snap: HudSnapshot): void {
   hudBest.textContent = snap.bestScore.toLocaleString();
   startBest.textContent = snap.bestScore.toLocaleString();
   const activeSkin = getSkinById(snap.skinId);
-  hudPlayerName.textContent = `${activeSkin.badge} ${snap.playerName}`;
+  hudPlayerName.textContent = `${activeSkin.badge} ${snap.playerName} ${snap.rankIcon}`;
   startCodexProgress.textContent = `${snap.codexUnlockedCount}/${snap.codexTotalCount}`;
   drawStartAvatarPreview(snap.skinId);
 
-  // 市場事件快訊
+  // 市場事件快訊（歷史戰役模式優先顯示歷史波段標題）
   const meta = MARKET_EVENTS[snap.eventType];
   if (lastEventClass !== meta.cssClass) {
     hudEvent.classList.remove(lastEventClass);
     hudEvent.classList.add(meta.cssClass);
     lastEventClass = meta.cssClass;
   }
-  hudEventIcon.textContent = meta.icon;
-  hudEventTitle.textContent = meta.title;
-  hudEventSub.textContent = meta.subtitle;
+  const scBanner = snap.scenarioBanner;
+  if (scBanner && snap.phase === 'playing') {
+    const sc = snap.scenarioId ? SCENARIO_MAP[snap.scenarioId] : null;
+    hudEventIcon.textContent = sc ? sc.icon : meta.icon;
+    hudEventTitle.textContent = `${scBanner.title} (${Math.round(snap.scenarioProgress * 100)}%)`;
+    hudEventSub.textContent = scBanner.subtitle;
+  } else {
+    hudEventIcon.textContent = snap.runKind === 'daily' && snap.phase === 'playing' ? '📅' : meta.icon;
+    hudEventTitle.textContent =
+      snap.runKind === 'daily' && snap.phase === 'playing'
+        ? `每日統一盤 ${snap.dailyDateKey}｜${meta.title}`
+        : meta.title;
+    hudEventSub.textContent = meta.subtitle;
+  }
 
   // 跟單倍率與進度條
   hudCombo.textContent = `x${snap.combo.toFixed(1)}`;
@@ -435,6 +614,27 @@ function syncHud(snap: HudSnapshot): void {
       .join('');
   }
 
+  // 多人對戰底部表情快捷列（僅多人進行中且未觀戰時顯示）
+  const showEmotes =
+    snap.mode === 'multi' &&
+    snap.phase === 'playing' &&
+    !snap.spectatingName &&
+    snap.countdownSec === null;
+  multiEmoteBar.classList.toggle('hidden', !showEmotes);
+  if (showEmotes) {
+    const cooling = snap.emoteCooldownSec > 0;
+    multiEmoteBar.querySelectorAll<HTMLButtonElement>('.emote-btn').forEach((b) => {
+      b.disabled = cooling;
+    });
+  }
+
+  // 新解鎖成就／段位晉升通知
+  if (snap.newlyUnlockedAchievements.length > 0) {
+    showAchievementToast(snap.newlyUnlockedAchievements);
+  } else if (snap.phase === 'playing') {
+    lastAchToastSignature = '';
+  }
+
   // 覆蓋層管理
   overlayStart.classList.toggle(
     'hidden',
@@ -443,6 +643,7 @@ function syncHud(snap: HudSnapshot): void {
       skinsModalOpen ||
       leaderboardModalOpen ||
       codexModalOpen ||
+      shareModalOpen ||
       quizModalOpen
   );
   overlayPause.classList.toggle('hidden', snap.phase !== 'paused');
@@ -452,6 +653,7 @@ function syncHud(snap: HudSnapshot): void {
       skinsModalOpen ||
       leaderboardModalOpen ||
       codexModalOpen ||
+      shareModalOpen ||
       quizModalOpen
   );
 
@@ -462,11 +664,29 @@ function syncHud(snap: HudSnapshot): void {
 
   if (snap.phase === 'gameover') {
     const isMulti = snap.mode === 'multi';
+    const sc = snap.runKind === 'scenario' && snap.scenarioId ? SCENARIO_MAP[snap.scenarioId] : null;
     goBadge.textContent = isMulti
       ? 'MULTIPLAYER MATCH // 多人對戰結算'
-      : 'LIQUIDATED // 爆倉出局';
+      : snap.runKind === 'daily'
+        ? `DAILY MARKET // ${snap.dailyDateKey} 今日統一盤`
+        : sc
+          ? `HISTORY SCENARIO // ${sc.name}`
+          : 'LIQUIDATED // 爆倉出局';
     goReason.textContent = snap.hitReason || '偏離軌跡・爆倉出局';
+
+    const gradeRes = evaluateRunGrade(snap.score, snap.maxCombo, snap.elapsedSec);
+    goGradePill.textContent = `操盤評級 ${gradeRes.grade}`;
+    goGradePill.style.borderColor = gradeRes.color;
+    goGradePill.style.color = gradeRes.color;
+
     goNewRecord.classList.toggle('hidden', !snap.isNewRecord);
+
+    // 歷史戰役真相小卡
+    goHistoryCard.classList.toggle('hidden', !sc);
+    if (sc) {
+      goHistoryTitle.textContent = `${sc.icon} ${sc.name}（${sc.year}）`;
+      goHistoryBody.textContent = sc.historyFact;
+    }
     goScore.textContent = snap.score.toLocaleString();
     goBest.textContent = snap.bestScore.toLocaleString();
     goPeakPrice.textContent = `$${snap.peakPrice.toFixed(2)}`;
@@ -894,6 +1114,17 @@ function renderCodex(): void {
   codexProgressText.textContent = `已解鎖 ${prog.unlocked} / ${prog.total}（答對 ${prog.totalCorrect} 題）`;
   codexProgressFill.style.width = `${Math.round((prog.unlocked / Math.max(1, prog.total)) * 100)}%`;
 
+  const isAch = currentCodexView === 'achievements';
+  codexHeaderArea.classList.toggle('hidden', isAch);
+  codexList.classList.toggle('hidden', isAch);
+  achievementsPanel.classList.toggle('hidden', !isAch);
+  btnCodexQuiz.classList.toggle('hidden', isAch);
+
+  if (isAch) {
+    renderAchievementsView();
+    return;
+  }
+
   const cards =
     currentCodexFilter === 'all'
       ? KNOWLEDGE_CARDS
@@ -1067,6 +1298,133 @@ btnQuizCancel.addEventListener('click', () => {
   }
 });
 
+function renderAchievementsView(): void {
+  const profile = engine.getProfileState();
+  const rank = engine.getRankInfo();
+  const pct = Math.round(rank.progressRatio * 100);
+  const nextLabel = rank.next
+    ? `距下一段位 ${rank.next.icon} ${rank.next.name} 還差 ${(rank.next.minXp - profile.totalXp).toLocaleString()} XP`
+    : '已達最高傳奇段位！';
+
+  rankBannerCard.innerHTML = `
+    <div class="rank-banner-top">
+      <span class="rank-title-big">${rank.current.icon} ${escapeHtml(rank.current.name)}</span>
+      <span class="mono" style="color:${rank.current.color};font-weight:900">${profile.totalXp.toLocaleString()} XP</span>
+    </div>
+    <div class="rank-xp-track">
+      <div class="rank-xp-fill" style="width:${pct}%"></div>
+    </div>
+    <div class="rank-sub-meta">
+      <span>累計場次：${profile.gamesPlayed} 場・已解鎖稱號 ${profile.unlockedIds.length}/${ACHIEVEMENTS.length}</span>
+      <span>${escapeHtml(nextLabel)}</span>
+    </div>
+  `;
+
+  achievementsList.innerHTML = ACHIEVEMENTS.map((def) => {
+    const unlocked = profile.unlockedIds.includes(def.id);
+    const equipped = profile.equippedAchievementId === def.id;
+    return `
+      <div class="ach-item ${unlocked ? '' : 'locked'} ${equipped ? 'equipped' : ''}">
+        <div class="ach-info">
+          <div class="ach-name">${unlocked ? def.icon : '🔒'} ${escapeHtml(def.title)} · 【${escapeHtml(def.badgeText)}】</div>
+          <div class="ach-desc">${escapeHtml(def.description)}</div>
+        </div>
+        ${
+          unlocked
+            ? `<button type="button" class="ach-equip-btn ${equipped ? 'equipped' : ''}" data-ach-equip="${def.id}">${equipped ? '✓ 配戴中' : '配戴稱號'}</button>`
+            : '<span class="lb-pill">未解鎖</span>'
+        }
+      </div>
+    `;
+  }).join('');
+
+  achievementsList.querySelectorAll<HTMLButtonElement>('.ach-equip-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.achEquip;
+      if (!id) return;
+      const cur = engine.getProfileState().equippedAchievementId;
+      engine.equipAchievement(cur === id ? null : id);
+      renderAchievementsView();
+    });
+  });
+}
+
+// 圖鑑／段位成就分頁切換
+const codexModeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.codex-mode-tab'));
+codexModeTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const view = tab.dataset.codexView as 'codex' | 'achievements' | undefined;
+    if (!view) return;
+    engine.playUiClick();
+    currentCodexView = view;
+    codexModeTabs.forEach((t) => t.classList.toggle('active', t === tab));
+    renderCodex();
+  });
+});
+
+// ==================== 戰報圖卡預覽與一鍵分享 ====================
+
+function openShareCardModal(): void {
+  if (!lastHudSnapshot) return;
+  engine.playUiClick();
+  const s = lastHudSnapshot;
+  const sc = s.runKind === 'scenario' && s.scenarioId ? SCENARIO_MAP[s.scenarioId] : null;
+  const modeLabel =
+    s.mode === 'multi'
+      ? '多人連線對戰'
+      : s.runKind === 'daily'
+        ? `每日統一盤 ${s.dailyDateKey}`
+        : sc
+          ? sc.name
+          : DIFFICULTY_PRESETS[s.difficulty].label;
+
+  lastSharePayload = {
+    playerName: s.playerName,
+    skinId: s.skinId,
+    rankIcon: s.rankIcon,
+    rankName: s.rankName,
+    equippedTitle: s.equippedTitle,
+    modeLabel,
+    score: s.score,
+    bestScore: s.bestScore,
+    isNewRecord: s.isNewRecord,
+    peakPrice: s.peakPrice,
+    finalPrice: s.price,
+    maxCombo: s.maxCombo,
+    elapsedSec: s.elapsedSec,
+    hitReason: s.hitReason || '完成飛行',
+    marketTheme: s.marketTheme,
+    dateText: formatRecordDateTime(new Date().toISOString()),
+  };
+
+  renderShareCardCanvas(sharePreviewCanvas, lastSharePayload);
+  shareStatusHint.textContent = '可一鍵下載 PNG 或分享至 Threads、IG 限動與 LINE 群組挑戰朋友！';
+  shareModalOpen = true;
+  overlayGameOver.classList.add('hidden');
+  overlayShare.classList.remove('hidden');
+}
+
+function closeShareCardModal(): void {
+  engine.playUiClick();
+  shareModalOpen = false;
+  overlayShare.classList.add('hidden');
+  if (lastKnownPhase === 'gameover') {
+    overlayGameOver.classList.remove('hidden');
+  }
+}
+
+btnShareCard.addEventListener('click', openShareCardModal);
+btnShareClose.addEventListener('click', closeShareCardModal);
+btnShareDownload.addEventListener('click', async () => {
+  if (!lastSharePayload) return;
+  engine.playUiClick();
+  const res = await shareOrDownloadCard(sharePreviewCanvas, lastSharePayload);
+  shareStatusHint.textContent =
+    res === 'shared'
+      ? '✓ 已開啟系統分享面板！快貼給朋友炫耀吧！'
+      : '✓ 戰報圖卡 PNG 已下載完成！快發到 Threads／LINE 炫耀吧！';
+});
+
 // 圖鑑分類篩選 Tabs
 const codexTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.codex-tab'));
 codexTabs.forEach((tab) => {
@@ -1160,8 +1518,26 @@ function closeLeaderboardModal(): void {
   }
 }
 
+// 排行榜分類切換（全球榜 / 今日挑戰 / 本機紀錄）
+const lbScopeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.lb-scope-tab'));
+lbScopeTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const scope = tab.dataset.lbScope as 'global' | 'daily' | 'local' | undefined;
+    if (!scope) return;
+    engine.playUiClick();
+    currentLbScope = scope;
+    lbScopeTabs.forEach((t) => t.classList.toggle('active', t === tab));
+    void renderLeaderboard(false);
+  });
+});
+
+btnLbRefresh.addEventListener('click', () => {
+  engine.playUiClick();
+  void renderLeaderboard(true);
+});
+
 // 排行榜篩選 Tabs
-const filterTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.filter-tab'));
+const filterTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.filter-tab[data-lb-filter]'));
 filterTabs.forEach((tab) => {
   tab.addEventListener('click', () => {
     const f = tab.dataset.lbFilter as DifficultyId | 'all' | undefined;
@@ -1169,7 +1545,7 @@ filterTabs.forEach((tab) => {
     engine.playUiClick();
     currentLbFilter = f;
     filterTabs.forEach((t) => t.classList.toggle('active', t === tab));
-    renderLeaderboard();
+    void renderLeaderboard(false);
   });
 });
 
@@ -1236,18 +1612,90 @@ btnCopyInvite.addEventListener('click', async () => {
   }
 });
 
+// 綁定美股／台股配色一鍵切換
+btnMarketTheme.addEventListener('click', () => engine.toggleMarketTheme());
+btnStartMarketTheme.addEventListener('click', () => engine.toggleMarketTheme());
+
+// 綁定首頁 3 模式 Tab（經典 / 每日挑戰 / 歷史戰役）
+dailyDateLabel.textContent = getTodayDailyDateKey();
+const modeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-tab[data-run-tab]'));
+const scenarioBtns = Array.from(
+  document.querySelectorAll<HTMLButtonElement>('.scenario-btn[data-scenario]')
+);
+
+function syncStartModePanels(): void {
+  panelModeClassic.classList.toggle('hidden', selectedRunTab !== 'classic');
+  panelModeDaily.classList.toggle('hidden', selectedRunTab !== 'daily');
+  panelModeScenario.classList.toggle('hidden', selectedRunTab !== 'scenario');
+
+  if (selectedRunTab === 'daily') {
+    btnStartLabel.textContent = '📅 啟動今日統一挑戰盤';
+  } else if (selectedRunTab === 'scenario') {
+    const sc = SCENARIO_MAP[selectedScenarioId];
+    btnStartLabel.textContent = `${sc.icon} 挑戰：${sc.shortName}`;
+  } else {
+    btnStartLabel.textContent = '啟動火箭・單人開飛';
+  }
+}
+
+modeTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const next = tab.dataset.runTab as RunKind | undefined;
+    if (!next) return;
+    engine.playUiClick();
+    selectedRunTab = next;
+    modeTabs.forEach((t) => t.classList.toggle('active', t === tab));
+    syncStartModePanels();
+  });
+});
+
+scenarioBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const scId = btn.dataset.scenario as ScenarioId | undefined;
+    if (!scId) return;
+    engine.playUiClick();
+    selectedScenarioId = scId;
+    scenarioBtns.forEach((b) => b.classList.toggle('active', b === btn));
+    syncStartModePanels();
+  });
+});
+
+// 綁定多人大亂鬥開關與即時表情按鈕
+btnLobbyBrawl.addEventListener('click', () => {
+  if (btnLobbyBrawl.disabled) return;
+  engine.playUiClick();
+  const next = !engine.getRoomSnapshot().brawlMode;
+  engine.setMultiplayerBrawlMode(next);
+});
+
+multiEmoteBar.querySelectorAll<HTMLButtonElement>('.emote-btn').forEach((btn) => {
+  btn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const emote = btn.dataset.emote as EmoteId | undefined;
+    if (emote) {
+      engine.sendEmote(emote);
+    }
+  });
+});
+
 // 綁定核心遊戲控制按鈕
 btnStart.addEventListener('click', () => {
   const saved = engine.setPlayerName(inputStartName.value);
   syncNameInputs(saved);
   engine.playUiClick();
-  engine.startNewGame(false);
+  if (selectedRunTab === 'daily') {
+    engine.startDailyChallenge(false);
+  } else if (selectedRunTab === 'scenario') {
+    engine.startScenarioGame(selectedScenarioId, false);
+  } else {
+    engine.startNewGame(false);
+  }
 });
 btnResume.addEventListener('click', () => engine.togglePause());
 btnPause.addEventListener('click', () => engine.togglePause());
 btnPauseRestart.addEventListener('click', () => {
   engine.playUiClick();
-  engine.startNewGame(false);
+  engine.restartCurrentSoloMode();
 });
 btnRestart.addEventListener('click', () => {
   engine.playUiClick();
@@ -1257,7 +1705,7 @@ btnRestart.addEventListener('click', () => {
     }
     return;
   }
-  engine.startNewGame(false);
+  engine.restartCurrentSoloMode();
 });
 btnMenu.addEventListener('click', () => {
   engine.playUiClick();

@@ -44,5 +44,41 @@ service cloud.firestore {
                             && request.resource.data.state in ['menu', 'playing', 'lobby', 'gameover'];
       allow read, delete: if isAdmin();
     }
+
+    // 全球公開排行榜：所有玩家可讀取，每人各難度僅能寫入／更新自己的最高分文件
+    match /leaderboard_global/{docId} {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasAll(['visitorId', 'playerName', 'skinId', 'score', 'difficulty', 'playedAtMs'])
+                            && request.resource.data.visitorId is string
+                            && request.resource.data.visitorId.size() > 0
+                            && request.resource.data.visitorId.size() <= 64
+                            && docId == request.resource.data.visitorId + '_' + request.resource.data.difficulty
+                            && request.resource.data.playerName is string
+                            && request.resource.data.playerName.size() <= 20
+                            && request.resource.data.score is number
+                            && request.resource.data.score > 0
+                            && request.resource.data.score <= 9999999
+                            && request.resource.data.difficulty in ['retail', 'trader', 'wallstreet']
+                            && request.resource.data.playedAtMs is number;
+      allow delete: if isAdmin();
+    }
+
+    // 每日統一挑戰盤排行榜：按日隔離子集合，所有玩家可讀取，每人每日僅能寫入／更新自己的紀錄
+    match /leaderboard_daily/{dateKey}/entries/{visitorId} {
+      allow read: if true;
+      allow create, update: if dateKey.size() == 10
+                            && visitorId.size() > 0
+                            && visitorId.size() <= 64
+                            && request.resource.data.keys().hasAll(['visitorId', 'dateKey', 'playerName', 'skinId', 'score', 'playedAtMs'])
+                            && request.resource.data.visitorId == visitorId
+                            && request.resource.data.dateKey == dateKey
+                            && request.resource.data.playerName is string
+                            && request.resource.data.playerName.size() <= 20
+                            && request.resource.data.score is number
+                            && request.resource.data.score > 0
+                            && request.resource.data.score <= 9999999
+                            && request.resource.data.playedAtMs is number;
+      allow delete: if isAdmin();
+    }
   }
 }

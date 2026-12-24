@@ -353,6 +353,72 @@ export class SoundEngine {
   }
 
   /**
+   * 多人發送表情彈幕時的俏皮氣泡彈出音
+   */
+  public playEmotePop(): void {
+    this.unlock();
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.085);
+    gain.gain.setValueAtTime(0.085, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  /**
+   * 成就解鎖／段位晉升榮耀和弦
+   */
+  public playAchievementUnlock(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const start = now + idx * 0.055;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = idx >= 3 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.085, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(start);
+      osc.stop(start + 0.25);
+    });
+  }
+
+  /**
+   * 多人大亂鬥：遭到對手投放假利空新聞干擾的緊張雙蜂鳴警報
+   */
+  public playFudAlert(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    [0, 0.14].forEach((offset) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const start = now + offset;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(440, start);
+      osc.frequency.exponentialRampToValueAtTime(280, start + 0.11);
+      gain.gain.setValueAtTime(0.075, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.12);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(start);
+      osc.stop(start + 0.13);
+    });
+  }
+
+  /**
    * 靠近通道上下邊緣的雷達警示音（越貼近邊界，節奏越急促）
    */
   public updateDangerProximity(dangerLevel: number, dt: number): void {
