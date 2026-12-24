@@ -3,6 +3,14 @@ import { DIFFICULTY_PRESETS, GAME_CONFIG, MARKET_EVENTS } from './game/config';
 import { GameEngine } from './game/engine';
 import { formatRecordDateTime } from './game/leaderboard';
 import { buildInviteUrl, getInviteRoomCodeFromUrl } from './game/multiplayer';
+import {
+  KNOWLEDGE_CARDS,
+  KNOWLEDGE_CARD_MAP,
+  KNOWLEDGE_CATEGORY_META,
+  TRADER_QUOTES,
+  type KnowledgeCategory,
+  type QuizQuestion,
+} from './game/stockKnowledge';
 import type { DifficultyId, HudSnapshot, RoomSnapshot } from './game/types';
 
 function formatTime(totalSec: number): string {
@@ -56,9 +64,42 @@ const multiLiveList = getEl<HTMLDivElement>('multi-live-list');
 const overlayStart = getEl<HTMLElement>('overlay-start');
 const overlayLobby = getEl<HTMLElement>('overlay-lobby');
 const overlayLeaderboard = getEl<HTMLElement>('overlay-leaderboard');
+const overlayCodex = getEl<HTMLElement>('overlay-codex');
+const overlayQuiz = getEl<HTMLElement>('overlay-quiz');
 const overlayPause = getEl<HTMLElement>('overlay-pause');
 const overlayGameOver = getEl<HTMLElement>('overlay-gameover');
 const startBest = getEl<HTMLElement>('start-best');
+const startCodexProgress = getEl<HTMLElement>('start-codex-progress');
+const quoteTicker = getEl<HTMLButtonElement>('quote-ticker');
+const quoteText = getEl<HTMLSpanElement>('quote-text');
+
+// 股海知識圖鑑 & 快問快答元素
+const codexProgressText = getEl<HTMLSpanElement>('codex-progress-text');
+const codexProgressFill = getEl<HTMLDivElement>('codex-progress-fill');
+const codexList = getEl<HTMLDivElement>('codex-list');
+const btnOpenCodex = getEl<HTMLButtonElement>('btn-open-codex');
+const btnCodexQuiz = getEl<HTMLButtonElement>('btn-codex-quiz');
+const btnCodexClose = getEl<HTMLButtonElement>('btn-codex-close');
+
+const quizBadge = getEl<HTMLDivElement>('quiz-badge');
+const quizHeading = getEl<HTMLElement>('quiz-heading');
+const quizQuestionEl = getEl<HTMLParagraphElement>('quiz-question');
+const quizOptionsEl = getEl<HTMLDivElement>('quiz-options');
+const quizFeedback = getEl<HTMLDivElement>('quiz-feedback');
+const quizFeedbackTitle = getEl<HTMLDivElement>('quiz-feedback-title');
+const quizFeedbackExplain = getEl<HTMLParagraphElement>('quiz-feedback-explain');
+const btnQuizAction = getEl<HTMLButtonElement>('btn-quiz-action');
+const btnQuizCancel = getEl<HTMLButtonElement>('btn-quiz-cancel');
+
+// 結算盤後復盤與復活
+const goReviewCard = getEl<HTMLDivElement>('go-review-card');
+const goReviewNew = getEl<HTMLSpanElement>('go-review-new');
+const goReviewIcon = getEl<HTMLSpanElement>('go-review-icon');
+const goReviewTitle = getEl<HTMLElement>('go-review-title');
+const goReviewEn = getEl<HTMLSpanElement>('go-review-en');
+const goReviewBody = getEl<HTMLParagraphElement>('go-review-body');
+const goReviewTip = getEl<HTMLDivElement>('go-review-tip');
+const btnQuizRevive = getEl<HTMLButtonElement>('btn-quiz-revive');
 
 // Game Over 數據
 const goBadge = getEl<HTMLElement>('go-badge');
@@ -114,10 +155,17 @@ const btnMenu = getEl<HTMLButtonElement>('btn-menu');
 
 let lastEventClass = 'event-normal';
 let currentLbFilter: DifficultyId | 'all' = 'all';
+let currentCodexFilter: KnowledgeCategory | 'all' = 'all';
 let clearConfirmPending = false;
 let lobbyModalOpen = false;
 let leaderboardModalOpen = false;
+let codexModalOpen = false;
+let quizModalOpen = false;
+let activeQuiz: QuizQuestion | null = null;
+let activeQuizIsRevive = false;
+let activeQuizWonRevive = false;
 let lastKnownPhase: HudSnapshot['phase'] = 'menu';
+let quoteIndex = Math.floor(Math.random() * TRADER_QUOTES.length);
 
 function syncBuffBar(snap: HudSnapshot): void {
   if (snap.phase !== 'playing' || snap.awaitingLaunch || snap.countdownSec !== null) {
@@ -286,10 +334,11 @@ function syncHud(snap: HudSnapshot): void {
   hudChange.classList.toggle('up', isPositive);
   hudChange.classList.toggle('down', !isPositive);
 
-  // 分數與最高分
+  // 分數、最高分與圖鑑解鎖進度
   hudScore.textContent = snap.score.toLocaleString();
   hudBest.textContent = snap.bestScore.toLocaleString();
   startBest.textContent = snap.bestScore.toLocaleString();
+  startCodexProgress.textContent = `${snap.codexUnlockedCount}/${snap.codexTotalCount}`;
 
   // 市場事件快訊
   const meta = MARKET_EVENTS[snap.eventType];
@@ -351,10 +400,17 @@ function syncHud(snap: HudSnapshot): void {
   // 覆蓋層管理
   overlayStart.classList.toggle(
     'hidden',
-    snap.phase !== 'menu' || lobbyModalOpen || leaderboardModalOpen
+    snap.phase !== 'menu' ||
+      lobbyModalOpen ||
+      leaderboardModalOpen ||
+      codexModalOpen ||
+      quizModalOpen
   );
   overlayPause.classList.toggle('hidden', snap.phase !== 'paused');
-  overlayGameOver.classList.toggle('hidden', snap.phase !== 'gameover' || leaderboardModalOpen);
+  overlayGameOver.classList.toggle(
+    'hidden',
+    snap.phase !== 'gameover' || leaderboardModalOpen || codexModalOpen || quizModalOpen
+  );
 
   // 暫停按鈕在多人模式下隱藏
   btnPause.classList.toggle('hidden', snap.mode === 'multi');
@@ -376,6 +432,21 @@ function syncHud(snap: HudSnapshot): void {
     goFinalPrice.classList.toggle('down-text', snap.price < 100);
     goMaxCombo.textContent = `x${snap.maxCombo.toFixed(1)}`;
     goTime.textContent = formatTime(snap.elapsedSec);
+
+    // 盤後復盤股票知識小卡
+    const reviewCard = snap.reviewCardId ? KNOWLEDGE_CARD_MAP[snap.reviewCardId] : null;
+    goReviewCard.classList.toggle('hidden', !reviewCard);
+    if (reviewCard) {
+      goReviewNew.classList.toggle('hidden', !snap.reviewCardIsNew);
+      goReviewIcon.textContent = reviewCard.icon;
+      goReviewTitle.textContent = reviewCard.title;
+      goReviewEn.textContent = reviewCard.enName;
+      goReviewBody.textContent = `${reviewCard.oneLiner} ${reviewCard.plainExplain}`;
+      goReviewTip.textContent = `💡 ${reviewCard.rookieTip}`;
+    }
+
+    // 單人模式爆倉「知識問答復活一次」按鈕
+    btnQuizRevive.classList.toggle('hidden', !snap.canQuizRevive);
 
     // 多人結算名次表
     goMultiPanel.classList.toggle('hidden', !isMulti || snap.liveStandings.length === 0);
@@ -426,8 +497,213 @@ const engine = new GameEngine(canvas, {
   },
 });
 
-// 預填上次儲存的玩家暱稱
+// 預填上次儲存的玩家暱稱與首頁金句
 inputNickname.value = engine.getPlayerName();
+quoteText.textContent = TRADER_QUOTES[quoteIndex];
+
+quoteTicker.addEventListener('click', () => {
+  engine.playUiClick();
+  quoteIndex = (quoteIndex + 1) % TRADER_QUOTES.length;
+  quoteText.textContent = TRADER_QUOTES[quoteIndex];
+});
+
+// ==================== 股海知識圖鑑 & 快問快答 ====================
+
+function renderCodex(): void {
+  const prog = engine.getCodexProgress();
+  codexProgressText.textContent = `已解鎖 ${prog.unlocked} / ${prog.total}（答對 ${prog.totalCorrect} 題）`;
+  codexProgressFill.style.width = `${Math.round((prog.unlocked / Math.max(1, prog.total)) * 100)}%`;
+
+  const cards =
+    currentCodexFilter === 'all'
+      ? KNOWLEDGE_CARDS
+      : KNOWLEDGE_CARDS.filter((c) => c.category === currentCodexFilter);
+
+  codexList.innerHTML = cards
+    .map((card) => {
+      const unlocked = engine.isCodexCardUnlocked(card.id);
+      const catMeta = KNOWLEDGE_CATEGORY_META[card.category];
+      if (!unlocked) {
+        return `
+          <article class="codex-item locked">
+            <div class="codex-item-head">
+              <div class="codex-item-title">
+                <span>🔒</span>
+                <span>${escapeHtml(card.title)}</span>
+              </div>
+              <span class="lb-pill" style="color:${catMeta.color}">${catMeta.label}</span>
+            </div>
+            <p class="codex-unlock-hint">解鎖方式：${escapeHtml(card.unlockHint)}</p>
+          </article>
+        `;
+      }
+
+      return `
+        <article class="codex-item">
+          <div class="codex-item-head">
+            <div class="codex-item-title">
+              <span>${card.icon}</span>
+              <span>${escapeHtml(card.title)}</span>
+              <span class="mono codex-en">${escapeHtml(card.enName)}</span>
+            </div>
+            <span class="lb-pill" style="color:${catMeta.color}">${catMeta.label}</span>
+          </div>
+          <p class="codex-one-liner">${escapeHtml(card.oneLiner)}</p>
+          <p class="codex-explain">${escapeHtml(card.plainExplain)}</p>
+          <div class="codex-tip">💡 ${escapeHtml(card.rookieTip)}</div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+function openCodexModal(): void {
+  engine.playUiClick();
+  codexModalOpen = true;
+  quizModalOpen = false;
+  leaderboardModalOpen = false;
+  overlayStart.classList.add('hidden');
+  overlayGameOver.classList.add('hidden');
+  overlayQuiz.classList.add('hidden');
+  overlayCodex.classList.remove('hidden');
+  renderCodex();
+}
+
+function closeCodexModal(): void {
+  engine.playUiClick();
+  codexModalOpen = false;
+  overlayCodex.classList.add('hidden');
+  if (lastKnownPhase === 'gameover') {
+    overlayGameOver.classList.remove('hidden');
+  } else if (lastKnownPhase === 'menu') {
+    overlayStart.classList.remove('hidden');
+  }
+}
+
+function openQuizModal(isReviveMode: boolean): void {
+  engine.playUiClick();
+  activeQuizIsRevive = isReviveMode;
+  activeQuizWonRevive = false;
+  activeQuiz = isReviveMode ? engine.pickQuizForRevive() : engine.pickQuizForPractice();
+
+  quizModalOpen = true;
+  overlayStart.classList.add('hidden');
+  overlayGameOver.classList.add('hidden');
+  overlayCodex.classList.add('hidden');
+  overlayQuiz.classList.remove('hidden');
+
+  quizBadge.textContent = isReviveMode
+    ? 'KNOWLEDGE REVIVE // 單人答題復活'
+    : 'MARKET QUIZ // 知識挑戰解鎖圖鑑';
+  quizHeading.textContent = isReviveMode
+    ? '答對 1 題，免費復活續飛！'
+    : '答對立即解鎖對應股海圖鑑卡！';
+  quizQuestionEl.textContent = activeQuiz.question;
+
+  quizFeedback.classList.add('hidden');
+  quizFeedback.classList.remove('wrong');
+  btnQuizAction.classList.add('hidden');
+  btnQuizCancel.textContent = isReviveMode ? '放棄復活・返回結算' : '返回圖鑑';
+
+  const labels = ['A', 'B', 'C'];
+  quizOptionsEl.innerHTML = activeQuiz.options
+    .map(
+      (opt, idx) => `
+        <button type="button" class="quiz-opt-btn" data-opt-idx="${idx}">
+          <span class="quiz-opt-tag">${labels[idx]}</span>
+          <span>${escapeHtml(opt)}</span>
+        </button>
+      `
+    )
+    .join('');
+
+  quizOptionsEl.querySelectorAll<HTMLButtonElement>('.quiz-opt-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!activeQuiz) return;
+      const idx = Number(btn.dataset.optIdx);
+      const res = engine.submitQuizAnswer(activeQuiz.id, idx, activeQuizIsRevive);
+      if (!res) return;
+
+      // 鎖定選項並標示正誤
+      const allBtns = Array.from(
+        quizOptionsEl.querySelectorAll<HTMLButtonElement>('.quiz-opt-btn')
+      );
+      allBtns.forEach((b, bIdx) => {
+        b.disabled = true;
+        if (bIdx === res.correctIndex) b.classList.add('correct');
+        else if (bIdx === idx && !res.correct) b.classList.add('wrong');
+      });
+
+      const unlockedCard = KNOWLEDGE_CARD_MAP[res.cardId];
+      const unlockMsg =
+        res.unlockedNewCard && unlockedCard ? `（📖 新解鎖圖鑑：${unlockedCard.title}！）` : '';
+
+      quizFeedback.classList.remove('hidden');
+      quizFeedback.classList.toggle('wrong', !res.correct);
+      quizFeedbackTitle.textContent = res.correct
+        ? `✓ 答對了！${unlockMsg}`
+        : '✕ 差一點！記起來下次就會了：';
+      quizFeedbackExplain.textContent = res.explanation;
+
+      if (activeQuizIsRevive) {
+        if (res.correct) {
+          activeQuizWonRevive = true;
+          btnQuizAction.textContent = '🚀 立即滿血復活續飛！';
+          btnQuizAction.classList.remove('hidden');
+          btnQuizCancel.classList.add('hidden');
+        } else {
+          btnQuizCancel.textContent = '知道了・返回結算';
+          btnQuizCancel.classList.remove('hidden');
+        }
+      } else {
+        btnQuizAction.textContent = '🧠 再挑戰下一題';
+        btnQuizAction.classList.remove('hidden');
+        btnQuizCancel.textContent = '回圖鑑查看';
+      }
+    });
+  });
+}
+
+btnQuizAction.addEventListener('click', () => {
+  if (activeQuizIsRevive && activeQuizWonRevive) {
+    quizModalOpen = false;
+    overlayQuiz.classList.add('hidden');
+    btnQuizCancel.classList.remove('hidden');
+    engine.executeQuizRevive();
+  } else {
+    openQuizModal(false);
+  }
+});
+
+btnQuizCancel.addEventListener('click', () => {
+  engine.playUiClick();
+  quizModalOpen = false;
+  overlayQuiz.classList.add('hidden');
+  btnQuizCancel.classList.remove('hidden');
+  if (activeQuizIsRevive) {
+    overlayGameOver.classList.remove('hidden');
+  } else {
+    openCodexModal();
+  }
+});
+
+// 圖鑑分類篩選 Tabs
+const codexTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.codex-tab'));
+codexTabs.forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const cat = tab.dataset.codexCat as KnowledgeCategory | 'all' | undefined;
+    if (!cat) return;
+    engine.playUiClick();
+    currentCodexFilter = cat;
+    codexTabs.forEach((t) => t.classList.toggle('active', t === tab));
+    renderCodex();
+  });
+});
+
+btnOpenCodex.addEventListener('click', openCodexModal);
+btnCodexClose.addEventListener('click', closeCodexModal);
+btnCodexQuiz.addEventListener('click', () => openQuizModal(false));
+btnQuizRevive.addEventListener('click', () => openQuizModal(true));
 
 // 綁定首頁難度按鈕
 const diffButtons = Array.from(

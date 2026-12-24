@@ -148,6 +148,10 @@
               <span class="title-white">ROCKET</span>
             </h1>
             <p class="game-subtitle">揹上火箭，駕馭暴漲綠線與閃崩紅線，絕不能撞上通道邊緣！</p>
+            <button id="quote-ticker" class="quote-ticker" type="button" title="點擊切換下一則股市白話金句">
+              <span id="quote-text">💡 冷知識：美股是「綠漲紅跌」，台股是「紅漲綠跌」！</span>
+              <span class="quote-next">換一則 ↻</span>
+            </button>
           </div>
 
           <div class="modal-body">
@@ -206,12 +210,15 @@
               <span>啟動火箭・單人開飛</span>
               <span class="btn-hint">SPACE</span>
             </button>
-            <div class="start-sub-actions">
+            <div class="start-sub-actions three-cols">
               <button id="btn-open-lobby" class="sub-action-btn multi-accent" type="button">
-                👥 多人連線對戰
+                👥 多人對戰
+              </button>
+              <button id="btn-open-codex" class="sub-action-btn codex-accent" type="button">
+                📚 圖鑑 (<span id="start-codex-progress" class="mono">2/20</span>)
               </button>
               <button id="btn-open-leaderboard" class="sub-action-btn gold-accent" type="button">
-                🏆 歷史紀錄 (<span id="start-best" class="mono">0</span>)
+                🏆 紀錄 (<span id="start-best" class="mono">0</span>)
               </button>
             </div>
           </div>
@@ -350,6 +357,68 @@
         </div>
       </section>
 
+      <!-- 股海知識圖鑑彈窗 -->
+      <section id="overlay-codex" class="overlay hidden">
+        <div class="modal-card codex-card">
+          <div class="modal-header">
+            <div class="brand-badge green-badge">MARKET CODEX // 新手股市百科</div>
+            <h2 class="modal-title">股海知識圖鑑</h2>
+            <div class="codex-progress-row">
+              <span id="codex-progress-text" class="mono">已解鎖 2 / 20</span>
+              <div class="codex-progress-track">
+                <div id="codex-progress-fill" class="codex-progress-fill" style="width: 10%"></div>
+              </div>
+            </div>
+            <div class="filter-tabs five-cols" role="tablist" aria-label="知識分類篩選">
+              <button type="button" class="filter-tab codex-tab active" data-codex-cat="all">
+                全部
+              </button>
+              <button type="button" class="filter-tab codex-tab" data-codex-cat="chart">看盤</button>
+              <button type="button" class="filter-tab codex-tab" data-codex-cat="event">事件</button>
+              <button type="button" class="filter-tab codex-tab" data-codex-cat="risk">風控</button>
+              <button type="button" class="filter-tab codex-tab" data-codex-cat="invest">投資</button>
+            </div>
+          </div>
+
+          <div class="modal-body">
+            <div id="codex-list" class="codex-list"></div>
+          </div>
+
+          <div class="btn-row modal-footer-row">
+            <button id="btn-codex-quiz" class="primary-btn quiz-purple-btn" type="button">
+              🧠 隨機答題解鎖新卡
+            </button>
+            <button id="btn-codex-close" class="secondary-btn" type="button">關閉</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 股票知識快問快答彈窗（復活／練習共用） -->
+      <section id="overlay-quiz" class="overlay hidden">
+        <div class="modal-card quiz-card">
+          <div class="modal-header">
+            <div id="quiz-badge" class="brand-badge purple-badge">KNOWLEDGE REVIVE // 答題復活挑戰</div>
+            <h2 id="quiz-heading" class="modal-title">答對即可免費復活續飛！</h2>
+          </div>
+
+          <div class="modal-body">
+            <p id="quiz-question" class="quiz-question">題目載入中…</p>
+            <div id="quiz-options" class="quiz-options"></div>
+            <div id="quiz-feedback" class="quiz-feedback hidden">
+              <div id="quiz-feedback-title" class="quiz-feedback-title"></div>
+              <p id="quiz-feedback-explain" class="quiz-feedback-explain"></p>
+            </div>
+          </div>
+
+          <div class="btn-row modal-footer-row">
+            <button id="btn-quiz-action" class="primary-btn hidden" type="button">
+              🚀 立即滿血復活續飛！
+            </button>
+            <button id="btn-quiz-cancel" class="secondary-btn" type="button">返回</button>
+          </div>
+        </div>
+      </section>
+
       <!-- 暫停畫面 -->
       <section id="overlay-pause" class="overlay hidden">
         <div class="modal-card compact-card">
@@ -405,17 +474,40 @@
                 <span id="go-time" class="mono stat-value">00:00</span>
               </div>
             </div>
+
+            <!-- 今日盤後復盤股票知識小卡 -->
+            <div id="go-review-card" class="review-card hidden">
+              <div class="review-card-top">
+                <span class="review-tag">📖 今日盤後復盤</span>
+                <span id="go-review-new" class="review-new-pill hidden">NEW 解鎖圖鑑！</span>
+              </div>
+              <div class="review-title-row">
+                <span id="go-review-icon" class="review-icon">💡</span>
+                <div>
+                  <strong id="go-review-title" class="review-title">股票知識標題</strong>
+                  <span id="go-review-en" class="mono review-en">Term</span>
+                </div>
+              </div>
+              <p id="go-review-body" class="review-body"></p>
+              <div id="go-review-tip" class="review-tip"></div>
+            </div>
           </div>
 
-          <div class="btn-row modal-footer-row">
-            <button id="btn-restart" class="primary-btn" type="button">
-              <span id="btn-restart-label">一鍵重來</span>
-              <span id="btn-restart-hint" class="btn-hint">SPACE / R</span>
+          <div class="gameover-footer">
+            <button id="btn-quiz-revive" class="revive-quiz-btn hidden" type="button">
+              <span>🧠 答對 1 題股票知識・免費復活續飛！</span>
+              <span class="revive-sub">本局限 1 次</span>
             </button>
-            <button id="btn-go-leaderboard" class="secondary-btn" type="button" title="查看歷史高分紀錄">
-              🏆
-            </button>
-            <button id="btn-menu" class="secondary-btn" type="button">首頁</button>
+            <div class="btn-row">
+              <button id="btn-restart" class="primary-btn" type="button">
+                <span id="btn-restart-label">一鍵重來</span>
+                <span id="btn-restart-hint" class="btn-hint">SPACE / R</span>
+              </button>
+              <button id="btn-go-leaderboard" class="secondary-btn" type="button" title="查看歷史高分紀錄">
+                🏆
+              </button>
+              <button id="btn-menu" class="secondary-btn" type="button">首頁</button>
+            </div>
           </div>
         </div>
       </section>

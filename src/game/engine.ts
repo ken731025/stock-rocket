@@ -1,5 +1,6 @@
 import { AnalyticsTracker } from './analytics';
 import { SoundEngine } from './audio';
+import { CodexStore } from './codexStore';
 import { DIFFICULTY_PRESETS, GAME_CONFIG, MARKET_EVENTS, formatHitCauseReason } from './config';
 import { LeaderboardStore } from './leaderboard';
 import { StockMarketGenerator } from './marketGenerator';
@@ -18,6 +19,14 @@ import {
 import { POWERUP_META, PowerupGenerator, applyMagnetPull, createInitialBuffs } from './powerups';
 import { generateRandomSeed } from './prng';
 import { GameRenderer } from './renderer';
+import {
+  KNOWLEDGE_CARD_MAP,
+  QUIZ_QUESTION_MAP,
+  pickQuizQuestion,
+  pickReviewCardForRun,
+  type QuizQuestion,
+  type RunKnowledgeContext,
+} from './stockKnowledge';
 import type {
   ActiveBuffs,
   DifficultyId,
@@ -50,12 +59,26 @@ export class GameEngine {
   private particles: ParticleSystem;
   private sound: SoundEngine;
   private leaderboard: LeaderboardStore;
+  private codex: CodexStore;
   private multiplayer: MultiplayerManager;
   private analytics: AnalyticsTracker;
 
   private buffs: ActiveBuffs = createInitialBuffs();
   private corridorScale = 1.0;
   private floatingTexts: FloatingText[] = [];
+
+  // 股票知識圖鑑與單人答題復活狀態
+  private runSeenEvents: Set<MarketEventType> = new Set();
+  private runSeenPowerups: Set<PowerupItem['kind']> = new Set();
+  private usedQuizRevive = false;
+  private reviewCardId: string | null = null;
+  private reviewCardIsNew = false;
+  private pendingRunCommit: {
+    score: number;
+    finalPrice: number;
+    cause: HitCause;
+    reason: string;
+  } | null = null;
 
   private phase: GamePhase = 'menu';
   private mode: GameMode = 'solo';
@@ -118,6 +141,7 @@ export class GameEngine {
     this.particles = new ParticleSystem();
     this.sound = new SoundEngine();
     this.leaderboard = new LeaderboardStore();
+    this.codex = new CodexStore();
     this.analytics = new AnalyticsTracker();
     this.analytics.start();
     this.bestScore = this.leaderboard.getBestScore();
@@ -181,6 +205,132 @@ export class GameEngine {
     this.bestScore = 0;
     this.callbacks.onRecordsChange?.();
     this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  public getCodexProgress(): { unlocked: number; total: number; totalCorrect: number } {
+    return this.codex.getProgress();
+  }
+
+  public isCodexCardUnlocked(cardId: string): boolean {
+    return this.codex.isUnlocked(cardId);
+  }
+
+  public pickQuizForRevive(): QuizQuestion {
+    const ctx: RunKnowledgeContext = {
+      hitCause: this.hitCause,
+      seenEvents: Array.from(this.runSeenEvents),
+      seenPowerups: Array.from(this.runSeenPowerups),
+      maxCombo: this.player.maxCombo,
+    };
+    return pickQuizQuestion(ctx, this.codex.getAnsweredSet());
+  }
+
+  public pickQuizForPractice(): QuizQuestion {
+    return pickQuizQuestion(null, this.codex.getAnsweredSet());
+  }
+
+  public submitQuizAnswer(
+    questionId: string,
+    selectedIndex: number,
+    isReviveMode: boolean
+  ): {
+    correct: boolean;
+    correctIndex: number;
+    explanation: string;
+    cardId: string;
+    unlockedNewCard: boolean;
+  } | null {
+    const q = QUIZ_QUESTION_MAP[questionId];
+    if (!q) return null;
+
+    const correct = selectedIndex === q.correctIndex;
+    let unlockedNewCard = false;
+
+    if (correct) {
+      this.sound.playQuizCorrect();
+      const res = this.codex.recordCorrectAnswer(q.id, q.cardId);
+      unlockedNewCard = res.unlockedNewCard;
+      if (isReviveMode) {
+        this.usedQuizRevive = true;
+        this.pendingRunCommit = null; // 復活成功，延續本局不提前記帳
+      }
+    } else {
+      this.sound.playQuizWrong();
+      if (isReviveMode) {
+        this.usedQuizRevive = true;
+        this.commitPendingRunRecord(); // 答錯喪失復活機會，立即正式寫入本局紀錄
+      }
+    }
+
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return {
+      correct,
+      correctIndex: q.correctIndex,
+      explanation: q.explanation,
+      cardId: q.cardId,
+      unlockedNewCard,
+    };
+  }
+
+  /**
+   * 單人模式答對知識題後滿血復活續飛（回到通道正中央並送 1.8s 無敵保護）
+   */
+  public executeQuizRevive(): void {
+    if (this.mode !== 'solo' || this.phase !== 'gameover') return;
+    const sample = this.market.sampleAt(this.player.x);
+    this.phase = 'playing';
+    this.localAlive = true;
+    this.player.y = sample.centerY;
+    this.player.vy = 0;
+    this.player.angle = 0;
+    this.buffs.invincibleSec = Math.max(this.buffs.invincibleSec, 1.8);
+    this.keyThrustHeld = false;
+    this.pointerThrustHeld = false;
+    this.wasThrusting = false;
+    this.hitCause = null;
+    this.hitReason = '';
+    this.lastFrameMs = performance.now();
+
+    this.sound.playLaunch();
+    this.sound.syncMusicState('playing', sample.eventType, false);
+    this.analytics.setPresenceState('playing');
+    this.particles.emitPowerupBurst(this.player.x, this.player.y, '#00ff88', 24);
+    this.spawnFloatingText(this.player.x, this.player.y - 26, '🧠 知識復活・1.8s 無敵！', '#00ff88', 1.2);
+    this.emitHudSnapshot(sample);
+  }
+
+  public commitPendingRunRecord(): void {
+    if (!this.pendingRunCommit) return;
+    const pending = this.pendingRunCommit;
+    this.pendingRunCommit = null;
+
+    const saveResult = this.leaderboard.addRecord({
+      score: pending.score,
+      difficulty: this.difficulty,
+      mode: this.mode,
+      playerName: this.playerName,
+      peakPrice: this.peakPrice,
+      finalPrice: pending.finalPrice,
+      maxCombo: this.player.maxCombo,
+      elapsedSec: this.elapsedSec,
+      hitReason: pending.reason,
+    });
+
+    this.bestScore = this.leaderboard.getBestScore();
+    this.isNewRecord = saveResult.isNewBest;
+    this.callbacks.onRecordsChange?.();
+
+    this.analytics.trackGameOver({
+      playerName: this.playerName,
+      score: pending.score,
+      difficulty: this.difficulty,
+      mode: this.mode,
+      peakPrice: this.peakPrice,
+      maxCombo: this.player.maxCombo,
+      elapsedSec: this.elapsedSec,
+      hitCause: pending.cause,
+      hitReason: pending.reason,
+    });
   }
 
   public createMultiplayerRoom(name: string): void {
@@ -249,6 +399,7 @@ export class GameEngine {
    * 開始單人對局
    */
   public startNewGame(autoLaunch = false): void {
+    this.commitPendingRunRecord();
     this.sound.unlock();
     if (this.multiplayer.isInRoom()) {
       this.multiplayer.leaveRoom(true);
@@ -320,6 +471,12 @@ export class GameEngine {
     this.buffs = createInitialBuffs();
     this.corridorScale = 1.0;
     this.floatingTexts = [];
+    this.runSeenEvents.clear();
+    this.runSeenPowerups.clear();
+    this.usedQuizRevive = false;
+    this.reviewCardId = null;
+    this.reviewCardIsNew = false;
+    this.pendingRunCommit = null;
     this.sound.setMusicTempoModifier(0, 1.0);
     this.particles.clear();
     this.player = createInitialPlayer();
@@ -363,6 +520,7 @@ export class GameEngine {
   }
 
   public returnToMenu(): void {
+    this.commitPendingRunRecord();
     this.sound.setThrusting(false);
     if (this.multiplayer.isInRoom()) {
       this.multiplayer.leaveRoom(true);
@@ -397,6 +555,7 @@ export class GameEngine {
   }
 
   public destroy(): void {
+    this.commitPendingRunRecord();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -440,6 +599,12 @@ export class GameEngine {
     this.buffs = createInitialBuffs();
     this.corridorScale = 1.0;
     this.floatingTexts = [];
+    this.runSeenEvents.clear();
+    this.runSeenPowerups.clear();
+    this.usedQuizRevive = false;
+    this.reviewCardId = null;
+    this.reviewCardIsNew = false;
+    this.pendingRunCommit = null;
     this.sound.setMusicTempoModifier(0, 1.0);
     this.particles.clear();
     this.player = createInitialPlayer();
@@ -545,10 +710,12 @@ export class GameEngine {
       this.sound.unlock();
 
       if (this.phase === 'menu') {
-        // 若正在開著多人大廳或排行榜彈窗，不直接按 Space 誤觸單人開始
+        // 若正在開著多人大廳、排行榜、圖鑑或問答彈窗，不直接按 Space 誤觸單人開始
         const lobbyOpen = !document.getElementById('overlay-lobby')?.classList.contains('hidden');
         const lbOpen = !document.getElementById('overlay-leaderboard')?.classList.contains('hidden');
-        if (!e.repeat && !lobbyOpen && !lbOpen) {
+        const codexOpen = !document.getElementById('overlay-codex')?.classList.contains('hidden');
+        const quizOpen = !document.getElementById('overlay-quiz')?.classList.contains('hidden');
+        if (!e.repeat && !lobbyOpen && !lbOpen && !codexOpen && !quizOpen) {
           this.sound.playUiClick();
           this.startNewGame(false);
         }
@@ -556,6 +723,10 @@ export class GameEngine {
       }
 
       if (this.phase === 'gameover') {
+        const quizOpen = !document.getElementById('overlay-quiz')?.classList.contains('hidden');
+        const codexOpen = !document.getElementById('overlay-codex')?.classList.contains('hidden');
+        const lbOpen = !document.getElementById('overlay-leaderboard')?.classList.contains('hidden');
+        if (quizOpen || codexOpen || lbOpen) return;
         if (!e.repeat && performance.now() - this.gameOverAtMs >= GAME_CONFIG.restartLockoutMs) {
           if (this.mode === 'solo') {
             this.sound.playUiClick();
@@ -878,11 +1049,16 @@ export class GameEngine {
     const sample = this.market.sampleAt(this.player.x);
     this.peakPrice = Math.max(this.peakPrice, sample.price);
 
-    // 偵測市場事件切換
+    // 偵測市場事件切換並自動解鎖對應股海知識圖鑑
     if (sample.eventType !== this.lastEventType) {
       this.lastEventType = sample.eventType;
+      this.runSeenEvents.add(sample.eventType);
       this.sound.playEventAlert(sample.eventType);
       this.sound.syncMusicState('playing', sample.eventType, false);
+      if (sample.eventType === 'SQUEEZE') this.tryUnlockCardInFlight('bollinger');
+      else if (sample.eventType === 'BULL_RUN') this.tryUnlockCardInFlight('earnings');
+      else if (sample.eventType === 'FLASH_CRASH') this.tryUnlockCardInFlight('fed_rate');
+      else if (sample.eventType === 'WHIPSAW') this.tryUnlockCardInFlight('volume');
     }
 
     // 通道上下邊緣碰撞檢測（支援 QE 擴寬、⚡ 無敵衝刺防撞與 🛡️ 護盾免死一次！）
@@ -960,6 +1136,9 @@ export class GameEngine {
     const leveledUp = updateAlphaCombo(this.player, collision.inAlphaZone, dt);
     if (leveledUp) {
       this.sound.playComboUp(this.player.combo);
+      if (this.player.combo >= 2.0) {
+        this.tryUnlockCardInFlight('moving_average');
+      }
     } else if (this.player.combo < prevCombo) {
       this.sound.playComboDrop();
     }
@@ -1075,6 +1254,7 @@ export class GameEngine {
 
   private applyPickedPowerup(item: PowerupItem): void {
     const meta = POWERUP_META[item.kind];
+    this.runSeenPowerups.add(item.kind);
     this.sound.playPowerupPickup(item.kind);
     this.particles.emitPowerupBurst(item.x, item.y, meta.color, item.kind === 'DIVIDEND' ? 12 : 22);
 
@@ -1083,6 +1263,7 @@ export class GameEngine {
         const pts = Math.round(GAME_CONFIG.powerups.dividendBasePoints * this.player.combo);
         this.score += pts;
         this.spawnFloatingText(item.x, item.y - 14, `+$${pts}`, '#fde047', 1.0);
+        this.tryUnlockCardInFlight('dividend');
         break;
       }
       case 'SHIELD': {
@@ -1094,6 +1275,7 @@ export class GameEngine {
           this.buffs.hasShield = true;
           this.spawnFloatingText(item.x, item.y - 18, '🛡️ 避險護盾啟動！', '#38bdf8', 1.12);
         }
+        this.tryUnlockCardInFlight('stop_loss');
         break;
       }
       case 'TURBO': {
@@ -1101,16 +1283,19 @@ export class GameEngine {
         this.buffs.slowMoSec = 0; // 加速優先，直接解除慢動作
         this.shakeTime = 0.14;
         this.spawnFloatingText(item.x, item.y - 20, '⚡ 槓桿無敵衝刺 x2！', '#fde047', 1.2);
+        this.tryUnlockCardInFlight('leverage');
         break;
       }
       case 'QE_EXPAND': {
         this.buffs.qeSec = GAME_CONFIG.powerups.qeDurationSec;
         this.spawnFloatingText(item.x, item.y - 18, '📈 量化寬鬆・通道 +35%！', '#00ff88', 1.12);
+        this.tryUnlockCardInFlight('qe_expand');
         break;
       }
       case 'MAGNET': {
         this.buffs.magnetSec = GAME_CONFIG.powerups.magnetDurationSec;
         this.spawnFloatingText(item.x, item.y - 18, '🧲 籌碼磁鐵啟動！', '#f472b6', 1.1);
+        this.tryUnlockCardInFlight('etf');
         break;
       }
       case 'SLOW_MO': {
@@ -1123,12 +1308,28 @@ export class GameEngine {
           this.buffs.slowMoSec = GAME_CONFIG.powerups.slowMoDurationSec;
           this.spawnFloatingText(item.x, item.y - 18, '🐢 慢動作看盤 -30%！', '#2dd4bf', 1.1);
         }
+        this.tryUnlockCardInFlight('diversify');
         break;
       }
     }
 
     // 吃到道具立即同步一次 HUD Buff 列
     this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  private tryUnlockCardInFlight(cardId: string): void {
+    if (this.codex.unlock(cardId)) {
+      const card = KNOWLEDGE_CARD_MAP[cardId];
+      if (card) {
+        this.spawnFloatingText(
+          this.player.x,
+          this.player.y - 44,
+          `📖 解鎖圖鑑：${card.title}`,
+          '#fde047',
+          0.95
+        );
+      }
+    }
   }
 
   private consumeShieldSave(safeY: number, bounceVy: number, message: string): void {
@@ -1216,39 +1417,48 @@ export class GameEngine {
     this.sound.setMusicTempoModifier(0, 1.0);
     this.particles.emitCrashExplosion(this.player.x, this.player.y);
 
-    // 寫入含精確日期時間的歷史高分紀錄榜
+    // 依本局情境智慧挑出「盤後復盤小卡」並自動解鎖該知識
+    const reviewCard = pickReviewCardForRun(
+      {
+        hitCause: cause,
+        seenEvents: Array.from(this.runSeenEvents),
+        seenPowerups: Array.from(this.runSeenPowerups),
+        maxCombo: this.player.maxCombo,
+      },
+      this.codex.getUnlockedSet()
+    );
+    this.reviewCardId = reviewCard.id;
+    this.reviewCardIsNew = this.codex.unlock(reviewCard.id);
+
     const finalScore = Math.floor(this.score);
-    const saveResult = this.leaderboard.addRecord({
-      score: finalScore,
-      difficulty: this.difficulty,
-      mode: this.mode,
-      playerName: this.playerName,
-      peakPrice: this.peakPrice,
-      finalPrice: sample.price,
-      maxCombo: this.player.maxCombo,
-      elapsedSec: this.elapsedSec,
-      hitReason: this.hitReason,
-    });
+    const canReviveNow = this.mode === 'solo' && !this.usedQuizRevive && finalScore > 0;
 
-    this.bestScore = this.leaderboard.getBestScore();
-    this.isNewRecord = saveResult.isNewBest;
-    if (this.isNewRecord && finalScore > 0) {
-      this.sound.playNewRecord();
+    if (canReviveNow) {
+      // 單人且尚可透過知識問答復活：先暫緩正式寫榜，避免復活後續飛重複計入兩筆成績
+      this.pendingRunCommit = {
+        score: finalScore,
+        finalPrice: sample.price,
+        cause,
+        reason: this.hitReason,
+      };
+      this.isNewRecord = finalScore > this.leaderboard.getBestScore();
+      if (this.isNewRecord && finalScore > 0) {
+        this.sound.playNewRecord();
+      }
+    } else {
+      // 多人模式或已復活過：直接寫入本機紀錄榜與站長雲端後台
+      this.pendingRunCommit = {
+        score: finalScore,
+        finalPrice: sample.price,
+        cause,
+        reason: this.hitReason,
+      };
+      this.commitPendingRunRecord();
+      if (this.isNewRecord && finalScore > 0) {
+        this.sound.playNewRecord();
+      }
     }
-    this.callbacks.onRecordsChange?.();
 
-    // 非阻塞上報完局數據至站長雲端後台（離線或阻擋靜默忽略）
-    this.analytics.trackGameOver({
-      playerName: this.playerName,
-      score: finalScore,
-      difficulty: this.difficulty,
-      mode: this.mode,
-      peakPrice: this.peakPrice,
-      maxCombo: this.player.maxCombo,
-      elapsedSec: this.elapsedSec,
-      hitCause: cause,
-      hitReason: this.hitReason,
-    });
     this.analytics.setPresenceState('gameover');
 
     if (this.mode === 'multi') {
@@ -1377,6 +1587,15 @@ export class GameEngine {
       isHost: this.multiplayer.getIsHost(),
       selfId: this.multiplayer.getSelfId(),
       buffs: { ...this.buffs },
+      canQuizRevive:
+        this.phase === 'gameover' &&
+        this.mode === 'solo' &&
+        !this.usedQuizRevive &&
+        Math.floor(this.score) > 0,
+      reviewCardId: this.reviewCardId,
+      reviewCardIsNew: this.reviewCardIsNew,
+      codexUnlockedCount: this.codex.getProgress().unlocked,
+      codexTotalCount: this.codex.getProgress().total,
     });
   }
 }

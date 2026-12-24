@@ -234,4 +234,9 @@ export interface HudSnapshot {
   isHost: boolean;
   selfId: string;
   buffs: ActiveBuffs;
+  canQuizRevive: boolean;
+  reviewCardId: string | null;
+  reviewCardIsNew: boolean;
+  codexUnlockedCount: number;
+  codexTotalCount: number;
 }
