@@ -4,6 +4,16 @@ export type GameMode = 'solo' | 'multi';
 
 export type DifficultyId = 'retail' | 'trader' | 'wallstreet';
 
+export type SkinId =
+  | 'classic'
+  | 'bull'
+  | 'doge'
+  | 'lucky_cat'
+  | 'diamond_ninja'
+  | 'quant_mecha'
+  | 'tycoon'
+  | 'phantom';
+
 export type MarketEventType =
   | 'NORMAL'
   | 'BULL_RUN'
@@ -168,6 +178,7 @@ export interface RoomMember {
   id: string;
   name: string;
   color: string;
+  skinId?: SkinId;
   isHost: boolean;
   alive: boolean;
   score: number;
@@ -179,6 +190,7 @@ export interface RemotePlayerState {
   id: string;
   name: string;
   color: string;
+  skinId?: SkinId;
   x: number;
   y: number;
   targetX: number;
@@ -240,4 +252,5 @@ export interface HudSnapshot {
   codexUnlockedCount: number;
   codexTotalCount: number;
   playerName: string;
+  skinId: SkinId;
 }

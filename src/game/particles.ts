@@ -19,9 +19,14 @@ export class ParticleSystem {
   }
 
   /**
-   * 火箭點火時從背包雙噴口噴出熾熱火焰與漸淡煙霧
+   * 火箭點火時從背包雙噴口噴出熾熱火焰與漸淡煙霧（支援皮膚專屬火焰配色）
    */
-  public emitRocketThrust(worldX: number, worldY: number, angle: number): void {
+  public emitRocketThrust(
+    worldX: number,
+    worldY: number,
+    angle: number,
+    flameColors: readonly [string, string, string] = ['#fff7c2', '#ff7b00', '#ff3366']
+  ): void {
     // 噴口位於角色背後偏下方
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
@@ -30,7 +35,9 @@ export class ParticleSystem {
     const nx = worldX + nozzleLocalX * cos - nozzleLocalY * sin;
     const ny = worldY + nozzleLocalX * sin + nozzleLocalY * cos;
 
-    // 亮焰核心 + 橘金外焰
+    const [coreColor, midColor, outerColor] = flameColors;
+
+    // 亮焰核心 + 皮膚主題外焰
     for (let i = 0; i < 3; i++) {
       const spread = (Math.random() - 0.5) * 0.55;
       const speed = 150 + Math.random() * 170;
@@ -44,7 +51,7 @@ export class ParticleSystem {
         life: 0.16 + Math.random() * 0.16,
         maxLife: 0.32,
         size: isCore ? 4.5 + Math.random() * 2.5 : 3 + Math.random() * 3.5,
-        color: isCore ? '#fff7c2' : Math.random() < 0.55 ? '#ff7b00' : '#ff3366',
+        color: isCore ? coreColor : Math.random() < 0.55 ? midColor : outerColor,
         glow: true,
         kind: 'flame',
       });

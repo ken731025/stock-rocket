@@ -2,6 +2,7 @@ import { GAME_CONFIG } from './config';
 import { getGateRect, getMineCurrentY } from './obstacles';
 import type { Particle } from './particles';
 import { POWERUP_META } from './powerups';
+import { drawPilotSprite, getSkinById } from './skins';
 import type {
   ActiveBuffs,
   FloatingText,
@@ -10,6 +11,7 @@ import type {
   PlayerState,
   PowerupItem,
   RemotePlayerState,
+  SkinId,
   TrackPoint,
   TrackSample,
 } from './types';
@@ -21,6 +23,7 @@ export interface RenderContextState {
   elapsedSec: number;
   mode: GameMode;
   localPlayerColor: string;
+  localSkinId: SkinId;
   selfSpotlightAlpha: number;
   isCountdown: boolean;
   corridorScale: number;
@@ -939,51 +942,21 @@ export class GameRenderer {
         ctx.restore();
       }
 
-      // 半透明遠端幽靈飛行員
+      // 半透明遠端飛行員（共用高精細造型繪製器，保留淡化與近距禮讓）
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(sx, sy);
       ctx.rotate(rp.angle);
 
-      if (rp.thrusting) {
-        const flameLen = 15 + Math.sin(timeSec * 48 + i) * 4;
-        ctx.fillStyle = rp.color;
-        ctx.shadowColor = rp.color;
-        ctx.shadowBlur = 8;
-        ctx.beginPath();
-        ctx.moveTo(-17, 7);
-        ctx.lineTo(-9, 7);
-        ctx.lineTo(-14 - flameLen * 0.4, 9 + flameLen);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // 火箭背包
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = '#64748b';
-      ctx.beginPath();
-      ctx.roundRect(-18, -7, 10, 15, 3);
-      ctx.fill();
-
-      // 身體（使用該玩家代表色外框）
-      ctx.fillStyle = '#0f172a';
-      ctx.strokeStyle = rp.color;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.roundRect(-7, -3, 14, 15, 5);
-      ctx.fill();
-      ctx.stroke();
-
-      // 頭盔與代表色護目鏡
-      ctx.fillStyle = '#e2e8f0';
-      ctx.beginPath();
-      ctx.arc(1, -9, 9, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = rp.color;
-      ctx.beginPath();
-      ctx.roundRect(1, -13.5, 9.5, 8.5, 4);
-      ctx.fill();
+      const remoteSkin = getSkinById(rp.skinId);
+      drawPilotSprite(ctx, remoteSkin, {
+        timeSec: timeSec + i * 0.37,
+        thrusting: rp.thrusting,
+        turbo: false,
+        trend: state.currentSample.trend,
+        vy: rp.vy,
+        isRemote: true,
+      });
       ctx.restore();
 
       // 精簡半透明遠端暱稱標籤（低於本地「你」標記的視覺權重）
@@ -1027,6 +1000,7 @@ export class GameRenderer {
     if (trail.length < 2) return;
 
     const { ctx } = this;
+    const localSkin = getSkinById(state.localSkinId);
     ctx.save();
     ctx.lineCap = 'round';
 
@@ -1043,10 +1017,10 @@ export class GameRenderer {
         ctx.strokeStyle = `rgba(251, 191, 36, ${ratio * 0.72})`;
         ctx.lineWidth = 2 + ratio * 5.5;
       } else if (curr.thrusting) {
-        ctx.strokeStyle = `rgba(255, 138, 0, ${ratio * 0.6})`;
+        ctx.strokeStyle = `rgba(${localSkin.trailThrustRgb}, ${ratio * 0.64})`;
         ctx.lineWidth = 1.8 + ratio * 4.5;
       } else {
-        ctx.strokeStyle = `rgba(56, 189, 248, ${ratio * 0.45})`;
+        ctx.strokeStyle = `rgba(${localSkin.trailGlideRgb}, ${ratio * 0.45})`;
         ctx.lineWidth = 1.5 + ratio * 3.2;
       }
       ctx.stroke();
@@ -1157,149 +1131,16 @@ export class GameRenderer {
 
     ctx.rotate(player.angle);
 
-    // 1. 火箭噴射尾焰（⚡ 槓桿衝刺時變為超長紫金超音速火舌）
-    if (buffs.turboSec > 0) {
-      const turboLen = 36 + Math.sin(timeSec * 65) * 9;
-      const tGrad = ctx.createLinearGradient(-15, 7, -15 - turboLen, 7);
-      tGrad.addColorStop(0, '#ffffff');
-      tGrad.addColorStop(0.35, '#fde047');
-      tGrad.addColorStop(0.7, '#c084fc');
-      tGrad.addColorStop(1, 'rgba(192, 132, 252, 0)');
-      ctx.save();
-      ctx.fillStyle = tGrad;
-      ctx.shadowColor = '#c084fc';
-      ctx.shadowBlur = 18;
-      ctx.beginPath();
-      ctx.moveTo(-19, 1);
-      ctx.lineTo(-19, 14);
-      ctx.lineTo(-19 - turboLen, 7.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    } else if (player.thrusting) {
-      const flameLen = 22 + Math.sin(timeSec * 55) * 7 + Math.random() * 6;
-      const flameGrad = ctx.createLinearGradient(-15, 7, -15 - flameLen * 0.7, 7 + flameLen);
-      flameGrad.addColorStop(0, '#ffffff');
-      flameGrad.addColorStop(0.28, '#fde047');
-      flameGrad.addColorStop(0.68, '#ff6b00');
-      flameGrad.addColorStop(1, 'rgba(255, 30, 80, 0)');
-
-      ctx.save();
-      ctx.fillStyle = flameGrad;
-      ctx.shadowColor = '#ff7b00';
-      ctx.shadowBlur = 16;
-      ctx.beginPath();
-      ctx.moveTo(-19, 8);
-      ctx.lineTo(-10, 8);
-      ctx.lineTo(-15 - flameLen * 0.45, 10 + flameLen);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    } else {
-      // 未按時微弱待機藍色離子光
-      const idleLen = 7 + Math.sin(timeSec * 12) * 2;
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
-      ctx.beginPath();
-      ctx.moveTo(-17.5, 9);
-      ctx.lineTo(-12.5, 9);
-      ctx.lineTo(-15, 9 + idleLen);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // 2. 背後火箭背包（金屬銀紅火箭筒）
-    ctx.save();
-    // 火箭筒身
-    const packGrad = ctx.createLinearGradient(-20, -10, -8, 10);
-    packGrad.addColorStop(0, '#e2e8f0');
-    packGrad.addColorStop(0.5, '#94a3b8');
-    packGrad.addColorStop(1, '#475569');
-    ctx.fillStyle = packGrad;
-    ctx.beginPath();
-    ctx.roundRect(-20, -8, 11, 17, 4);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // 火箭頂部紅翼尖錐
-    ctx.fillStyle = '#ff3366';
-    ctx.beginPath();
-    ctx.moveTo(-20, -6);
-    ctx.lineTo(-14.5, -14);
-    ctx.lineTo(-9, -6);
-    ctx.closePath();
-    ctx.fill();
-
-    // 火箭底部噴嘴
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.moveTo(-18.5, 9);
-    ctx.lineTo(-10.5, 9);
-    ctx.lineTo(-9.5, 12.5);
-    ctx.lineTo(-19.5, 12.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    // 3. 飛行員身體（深色科技飛行服）
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.roundRect(-8, -4, 16, 17, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    // 胸口發光漲跌能量核心
-    ctx.fillStyle =
-      currentSample.trend === 'up' ? GAME_CONFIG.colors.upMain : GAME_CONFIG.colors.downMain;
-    ctx.beginPath();
-    ctx.arc(2, 4, 2.8, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 雙腳（微曲飛行姿態）
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 3.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-3, 12);
-    ctx.lineTo(-7, 17);
-    ctx.moveTo(4, 12);
-    ctx.lineTo(2, 18);
-    ctx.stroke();
-
-    // 4. 太空頭盔與霓虹發光護目鏡
-    ctx.save();
-    ctx.fillStyle = '#f8fafc';
-    ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
-    ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.arc(1, -10, 10, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // 護目鏡面（映射市場綠/紅霓虹反光）
-    const visorGrad = ctx.createLinearGradient(0, -16, 11, -5);
-    if (currentSample.trend === 'up') {
-      visorGrad.addColorStop(0, '#064e3b');
-      visorGrad.addColorStop(0.5, '#00ff88');
-      visorGrad.addColorStop(1, '#0284c7');
-    } else {
-      visorGrad.addColorStop(0, '#4c0519');
-      visorGrad.addColorStop(0.5, '#ff3366');
-      visorGrad.addColorStop(1, '#f97316');
-    }
-    ctx.fillStyle = visorGrad;
-    ctx.beginPath();
-    ctx.roundRect(1, -15, 10.5, 9.5, 4.5);
-    ctx.fill();
-
-    // 護目鏡高光條
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-    ctx.beginPath();
-    ctx.ellipse(6.5, -12.8, 3.2, 1.3, -0.25, 0, Math.PI * 2);
-    ctx.fill();
+    // 繪製高精細度可換裝火箭飛行員（含動態配件、主題火箭、專屬尾焰與頭部細節）
+    const localSkin = getSkinById(state.localSkinId);
+    drawPilotSprite(ctx, localSkin, {
+      timeSec,
+      thrusting: player.thrusting,
+      turbo: buffs.turboSec > 0,
+      trend: currentSample.trend,
+      vy: player.vy,
+      isRemote: false,
+    });
 
     ctx.restore();
 

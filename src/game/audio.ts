@@ -329,6 +329,30 @@ export class SoundEngine {
   }
 
   /**
+   * 切換／裝備人物皮膚時的清脆霓虹鎖定音效
+   */
+  public playSkinEquip(): void {
+    this.unlock();
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const notes = [587.33, 880, 1174.66];
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const start = now + idx * 0.042;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = idx === 2 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.08, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(start);
+      osc.stop(start + 0.15);
+    });
+  }
+
+  /**
    * 靠近通道上下邊緣的雷達警示音（越貼近邊界，節奏越急促）
    */
   public updateDangerProximity(dangerLevel: number, dt: number): void {

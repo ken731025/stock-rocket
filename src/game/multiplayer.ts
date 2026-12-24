@@ -1,18 +1,21 @@
 import Peer, { type DataConnection } from 'peerjs';
 import { GAME_CONFIG } from './config';
 import { generateRandomSeed, generateRoomCode } from './prng';
+import { DEFAULT_SKIN_ID, normalizeSkinId } from './skins';
 import type {
   DifficultyId,
   LobbyStatus,
   RemotePlayerState,
   RoomMember,
   RoomSnapshot,
+  SkinId,
 } from './types';
 
 const PEER_ROOM_PREFIX = 'stock-rocket-room-';
 
 export interface PlayerNetState {
   id: string;
+  skinId?: SkinId;
   x: number;
   y: number;
   vy: number;
@@ -25,7 +28,8 @@ export interface PlayerNetState {
 }
 
 type NetMessage =
-  | { type: 'join'; name: string }
+  | { type: 'join'; name: string; skinId?: SkinId }
+  | { type: 'skin'; id: string; skinId: SkinId }
   | { type: 'roster'; difficulty: DifficultyId; members: RoomMember[] }
   | { type: 'start'; seed: number; difficulty: DifficultyId; countdownMs: number }
   | { type: 'state'; state: PlayerNetState }
@@ -81,6 +85,7 @@ export class MultiplayerManager {
   private isHost = false;
   private selfId = '';
   private selfName = '交易員';
+  private selfSkinId: SkinId = DEFAULT_SKIN_ID;
   private difficulty: DifficultyId = 'trader';
   private members: RoomMember[] = [];
   private errorMessage = '';
@@ -124,9 +129,14 @@ export class MultiplayerManager {
   /**
    * 建立新房間（成為房主）
    */
-  public createRoom(playerName: string, difficulty: DifficultyId): void {
+  public createRoom(
+    playerName: string,
+    difficulty: DifficultyId,
+    skinId: SkinId = DEFAULT_SKIN_ID
+  ): void {
     this.leaveRoom(false);
     this.selfName = playerName.trim().slice(0, 14) || '房主';
+    this.selfSkinId = normalizeSkinId(skinId);
     this.difficulty = difficulty;
     this.isHost = true;
     this.hostRetryCount = 0;
@@ -136,7 +146,11 @@ export class MultiplayerManager {
   /**
    * 透過 5 碼房號加入朋友房間
    */
-  public joinRoom(roomCode: string, playerName: string): void {
+  public joinRoom(
+    roomCode: string,
+    playerName: string,
+    skinId: SkinId = DEFAULT_SKIN_ID
+  ): void {
     const cleanCode = roomCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (cleanCode.length < 4) {
       this.status = 'error';
@@ -147,6 +161,7 @@ export class MultiplayerManager {
 
     this.leaveRoom(false);
     this.selfName = playerName.trim().slice(0, 14) || '挑戰者';
+    this.selfSkinId = normalizeSkinId(skinId);
     this.isHost = false;
     this.roomCode = cleanCode;
     this.status = 'connecting';
@@ -172,7 +187,11 @@ export class MultiplayerManager {
         this.clearJoinTimeout();
         this.status = 'in_room';
         this.errorMessage = '';
-        conn.send({ type: 'join', name: this.selfName } satisfies NetMessage);
+        conn.send({
+          type: 'join',
+          name: this.selfName,
+          skinId: this.selfSkinId,
+        } satisfies NetMessage);
         this.emitSnapshot();
       });
 
@@ -207,6 +226,31 @@ export class MultiplayerManager {
     if (!this.isHost || !this.isInRoom()) return;
     this.difficulty = difficulty;
     this.broadcastRoster();
+  }
+
+  /**
+   * 在房間內即時變更自身造型並同步給所有朋友
+   */
+  public setLocalSkin(skinId: SkinId): void {
+    const safe = normalizeSkinId(skinId);
+    this.selfSkinId = safe;
+    if (!this.isInRoom() || !this.selfId) return;
+
+    const selfMember = this.members.find((m) => m.id === this.selfId);
+    if (selfMember) {
+      selfMember.skinId = safe;
+    }
+
+    if (this.isHost) {
+      this.broadcastRoster();
+    } else if (this.hostConn && this.hostConn.open) {
+      this.hostConn.send({
+        type: 'skin',
+        id: this.selfId,
+        skinId: safe,
+      } satisfies NetMessage);
+      this.emitSnapshot();
+    }
   }
 
   /**
@@ -356,6 +400,7 @@ export class MultiplayerManager {
         id: m.id,
         name: m.name,
         color: m.color,
+        skinId: normalizeSkinId(m.skinId),
         x: 0,
         y: 0,
         targetX: 0,
@@ -391,6 +436,7 @@ export class MultiplayerManager {
           id,
           name: this.selfName,
           color: GAME_CONFIG.playerPalette[0],
+          skinId: this.selfSkinId,
           isHost: true,
           alive: true,
           score: 0,
@@ -474,6 +520,7 @@ export class MultiplayerManager {
           id: conn.peer,
           name: (msg.name || '挑戰者').trim().slice(0, 14) || '挑戰者',
           color: nextColor,
+          skinId: normalizeSkinId(msg.skinId),
           isHost: false,
           alive: this.status !== 'playing',
           score: 0,
@@ -482,6 +529,15 @@ export class MultiplayerManager {
         });
       }
       this.broadcastRoster();
+      return;
+    }
+
+    if (msg.type === 'skin') {
+      const member = this.members.find((m) => m.id === conn.peer);
+      if (member) {
+        member.skinId = normalizeSkinId(msg.skinId);
+        this.broadcastRoster();
+      }
       return;
     }
 

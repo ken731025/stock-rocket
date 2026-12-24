@@ -3,6 +3,7 @@ import { DIFFICULTY_PRESETS, GAME_CONFIG, MARKET_EVENTS } from './game/config';
 import { GameEngine } from './game/engine';
 import { formatRecordDateTime, pickRandomTraderName } from './game/leaderboard';
 import { buildInviteUrl, getInviteRoomCodeFromUrl } from './game/multiplayer';
+import { SKIN_CATALOG, drawPilotSprite, getSkinById } from './game/skins';
 import {
   KNOWLEDGE_CARDS,
   KNOWLEDGE_CARD_MAP,
@@ -11,7 +12,7 @@ import {
   type KnowledgeCategory,
   type QuizQuestion,
 } from './game/stockKnowledge';
-import type { DifficultyId, HudSnapshot, RoomSnapshot } from './game/types';
+import type { DifficultyId, HudSnapshot, RoomSnapshot, SkinId } from './game/types';
 
 function formatTime(totalSec: number): string {
   const sec = Math.max(0, Math.floor(totalSec));
@@ -64,6 +65,7 @@ const multiLiveList = getEl<HTMLDivElement>('multi-live-list');
 // Overlays
 const overlayStart = getEl<HTMLElement>('overlay-start');
 const overlayLobby = getEl<HTMLElement>('overlay-lobby');
+const overlaySkins = getEl<HTMLElement>('overlay-skins');
 const overlayLeaderboard = getEl<HTMLElement>('overlay-leaderboard');
 const overlayCodex = getEl<HTMLElement>('overlay-codex');
 const overlayQuiz = getEl<HTMLElement>('overlay-quiz');
@@ -73,6 +75,16 @@ const startBest = getEl<HTMLElement>('start-best');
 const startCodexProgress = getEl<HTMLElement>('start-codex-progress');
 const inputStartName = getEl<HTMLInputElement>('input-start-name');
 const btnRandomName = getEl<HTMLButtonElement>('btn-random-name');
+const btnOpenSkins = getEl<HTMLButtonElement>('btn-open-skins');
+const btnLobbySkins = getEl<HTMLButtonElement>('btn-lobby-skins');
+const startSkinPreview = getEl<HTMLCanvasElement>('start-skin-preview');
+const skinStageCanvas = getEl<HTMLCanvasElement>('skin-stage-canvas');
+const btnSkinTestThrust = getEl<HTMLButtonElement>('btn-skin-test-thrust');
+const skinDetailName = getEl<HTMLElement>('skin-detail-name');
+const skinDetailFlame = getEl<HTMLSpanElement>('skin-detail-flame');
+const skinDetailTagline = getEl<HTMLParagraphElement>('skin-detail-tagline');
+const skinGrid = getEl<HTMLDivElement>('skin-grid');
+const btnSkinsDone = getEl<HTMLButtonElement>('btn-skins-done');
 const quoteTicker = getEl<HTMLButtonElement>('quote-ticker');
 const quoteText = getEl<HTMLSpanElement>('quote-text');
 
@@ -161,6 +173,8 @@ let currentLbFilter: DifficultyId | 'all' = 'all';
 let currentCodexFilter: KnowledgeCategory | 'all' = 'all';
 let clearConfirmPending = false;
 let lobbyModalOpen = false;
+let skinsModalOpen = false;
+let skinsReturnTarget: 'start' | 'lobby' = 'start';
 let leaderboardModalOpen = false;
 let codexModalOpen = false;
 let quizModalOpen = false;
@@ -169,6 +183,22 @@ let activeQuizIsRevive = false;
 let activeQuizWonRevive = false;
 let lastKnownPhase: HudSnapshot['phase'] = 'menu';
 let quoteIndex = Math.floor(Math.random() * TRADER_QUOTES.length);
+
+interface StageSpark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+}
+
+let skinStageRafId: number | null = null;
+let skinStageThrusting = false;
+let skinStageSparks: StageSpark[] = [];
+let lastDrawnAvatarSkin: SkinId | null = null;
 
 function syncBuffBar(snap: HudSnapshot): void {
   if (snap.phase !== 'playing' || snap.awaitingLaunch || snap.countdownSec !== null) {
@@ -305,17 +335,19 @@ function syncRoomUi(snap: RoomSnapshot): void {
     });
 
     lobbyMembersList.innerHTML = snap.members
-      .map(
-        (m) => `
+      .map((m) => {
+        const mSkin = getSkinById(m.skinId);
+        return `
           <div class="member-item">
             <div class="member-left">
               <span class="color-dot" style="background:${m.color}"></span>
               <span>${escapeHtml(m.name)}${m.id === snap.selfId ? '（你）' : ''}</span>
+              <span class="member-skin-pill">${mSkin.badge} ${escapeHtml(mSkin.name)}</span>
             </div>
             ${m.isHost ? '<span class="host-tag">HOST</span>' : '<span class="lb-pill">就緒</span>'}
           </div>
-        `
-      )
+        `;
+      })
       .join('');
 
     btnLobbyStart.classList.toggle('hidden', !snap.isHost);
@@ -337,12 +369,14 @@ function syncHud(snap: HudSnapshot): void {
   hudChange.classList.toggle('up', isPositive);
   hudChange.classList.toggle('down', !isPositive);
 
-  // 分數、最高分、玩家代號與圖鑑解鎖進度
+  // 分數、最高分、玩家代號、皮膚頭像與圖鑑解鎖進度
   hudScore.textContent = snap.score.toLocaleString();
   hudBest.textContent = snap.bestScore.toLocaleString();
   startBest.textContent = snap.bestScore.toLocaleString();
-  hudPlayerName.textContent = `👤 ${snap.playerName}`;
+  const activeSkin = getSkinById(snap.skinId);
+  hudPlayerName.textContent = `${activeSkin.badge} ${snap.playerName}`;
   startCodexProgress.textContent = `${snap.codexUnlockedCount}/${snap.codexTotalCount}`;
+  drawStartAvatarPreview(snap.skinId);
 
   // 市場事件快訊
   const meta = MARKET_EVENTS[snap.eventType];
@@ -406,6 +440,7 @@ function syncHud(snap: HudSnapshot): void {
     'hidden',
     snap.phase !== 'menu' ||
       lobbyModalOpen ||
+      skinsModalOpen ||
       leaderboardModalOpen ||
       codexModalOpen ||
       quizModalOpen
@@ -413,7 +448,11 @@ function syncHud(snap: HudSnapshot): void {
   overlayPause.classList.toggle('hidden', snap.phase !== 'paused');
   overlayGameOver.classList.toggle(
     'hidden',
-    snap.phase !== 'gameover' || leaderboardModalOpen || codexModalOpen || quizModalOpen
+    snap.phase !== 'gameover' ||
+      skinsModalOpen ||
+      leaderboardModalOpen ||
+      codexModalOpen ||
+      quizModalOpen
   );
 
   // 暫停按鈕在多人模式下隱藏
@@ -553,6 +592,300 @@ quoteTicker.addEventListener('click', () => {
   quoteIndex = (quoteIndex + 1) % TRADER_QUOTES.length;
   quoteText.textContent = TRADER_QUOTES[quoteIndex];
 });
+
+// ==================== 人物造型與皮膚衣櫃 ====================
+
+function drawStartAvatarPreview(skinId: SkinId): void {
+  if (lastDrawnAvatarSkin === skinId) return;
+  lastDrawnAvatarSkin = skinId;
+  const ctx = startSkinPreview.getContext('2d');
+  if (!ctx) return;
+
+  const w = startSkinPreview.width;
+  const h = startSkinPreview.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const skin = getSkinById(skinId);
+  ctx.save();
+  ctx.translate(w * 0.54, h * 0.58);
+  ctx.rotate(-0.12);
+  drawPilotSprite(ctx, skin, {
+    timeSec: 1.2,
+    thrusting: true,
+    trend: 'up',
+    vy: -40,
+    scale: 1.15,
+  });
+  ctx.restore();
+}
+
+function updateSkinDetailPanel(skinId: SkinId): void {
+  const skin = getSkinById(skinId);
+  skinDetailName.textContent = `${skin.badge} ${skin.name}`;
+  skinDetailFlame.textContent = `🔥 ${skin.flameLabel}`;
+  skinDetailFlame.style.borderColor = skin.accentColor;
+  skinDetailFlame.style.color = skin.accentColor;
+  skinDetailTagline.textContent = skin.tagline;
+}
+
+function renderSkinGrid(): void {
+  const currentId = engine.getSkinId();
+  skinGrid.innerHTML = SKIN_CATALOG.map((skin) => {
+    const isActive = skin.id === currentId;
+    return `
+      <button
+        type="button"
+        class="skin-tile ${isActive ? 'active' : ''}"
+        data-skin-id="${skin.id}"
+        role="radio"
+        aria-checked="${isActive}"
+      >
+        ${isActive ? '<span class="skin-equipped-badge">已裝備</span>' : ''}
+        <canvas class="skin-tile-canvas" data-thumb-skin="${skin.id}" width="104" height="104"></canvas>
+        <span class="skin-tile-name">${escapeHtml(skin.name)}</span>
+        <span class="skin-tile-flame">${escapeHtml(skin.flameLabel)}</span>
+      </button>
+    `;
+  }).join('');
+
+  skinGrid.querySelectorAll<HTMLCanvasElement>('canvas[data-thumb-skin]').forEach((cv) => {
+    const sId = cv.dataset.thumbSkin as SkinId | undefined;
+    if (!sId) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.save();
+    ctx.translate(cv.width * 0.55, cv.height * 0.58);
+    ctx.rotate(-0.14);
+    drawPilotSprite(ctx, getSkinById(sId), {
+      timeSec: 0.9,
+      thrusting: sId === currentId,
+      trend: 'up',
+      vy: -30,
+      scale: 1.48,
+    });
+    ctx.restore();
+  });
+
+  skinGrid.querySelectorAll<HTMLButtonElement>('.skin-tile').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      const sId = tile.dataset.skinId as SkinId | undefined;
+      if (!sId) return;
+      engine.setSkinId(sId, true);
+      updateSkinDetailPanel(sId);
+      renderSkinGrid();
+      skinStageSparks = [];
+    });
+  });
+}
+
+function startSkinStageLoop(): void {
+  stopSkinStageLoop();
+  let lastMs = performance.now();
+  let t = 0;
+
+  const tick = (now: number) => {
+    if (!skinsModalOpen) {
+      skinStageRafId = null;
+      return;
+    }
+
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastMs) / 1000));
+    lastMs = now;
+    t += dt;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = skinStageCanvas.getBoundingClientRect();
+    const cssW = Math.max(240, Math.round(rect.width || 480));
+    const cssH = Math.max(120, Math.round(rect.height || 158));
+    if (skinStageCanvas.width !== Math.round(cssW * dpr) || skinStageCanvas.height !== Math.round(cssH * dpr)) {
+      skinStageCanvas.width = Math.round(cssW * dpr);
+      skinStageCanvas.height = Math.round(cssH * dpr);
+    }
+
+    const ctx = skinStageCanvas.getContext('2d');
+    if (ctx) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      const skin = getSkinById(engine.getSkinId());
+
+      // 背景暗黑交易格線
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+      ctx.lineWidth = 1;
+      const gridStep = 28;
+      const offsetX = -((t * (skinStageThrusting ? 95 : 42)) % gridStep);
+      ctx.beginPath();
+      for (let x = offsetX; x < cssW; x += gridStep) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, cssH);
+      }
+      for (let y = 24; y < cssH; y += gridStep) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(cssW, y);
+      }
+      ctx.stroke();
+
+      // 動態霓虹股票折線背景
+      ctx.save();
+      ctx.strokeStyle = skinStageThrusting ? 'rgba(0, 255, 136, 0.45)' : 'rgba(56, 189, 248, 0.32)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let x = 0; x <= cssW; x += 12) {
+        const waveY =
+          cssH * 0.56 +
+          Math.sin(x * 0.025 + t * (skinStageThrusting ? 5.2 : 2.6)) * 18 +
+          Math.cos(x * 0.012 - t * 1.4) * 10;
+        if (x === 0) ctx.moveTo(x, waveY);
+        else ctx.lineTo(x, waveY);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      const cx = cssW * 0.5;
+      const bobY = Math.sin(t * (skinStageThrusting ? 8 : 3.5)) * (skinStageThrusting ? 4 : 7);
+      const cy = cssH * 0.54 + bobY - (skinStageThrusting ? 8 : 0);
+      const angle = skinStageThrusting ? -0.24 + Math.sin(t * 16) * 0.03 : -0.06 + Math.sin(t * 3.5) * 0.05;
+
+      // 點火測試火花粒子
+      if (skinStageThrusting) {
+        const [c0, c1, c2] = skin.particleColors;
+        for (let i = 0; i < 3; i++) {
+          skinStageSparks.push({
+            x: cx - 34 + (Math.random() - 0.5) * 8,
+            y: cy + 20 + (Math.random() - 0.5) * 8,
+            vx: -110 - Math.random() * 140,
+            vy: 60 + Math.random() * 110,
+            life: 0.25 + Math.random() * 0.25,
+            maxLife: 0.5,
+            size: 2.5 + Math.random() * 3.5,
+            color: i === 0 ? c0 : Math.random() < 0.5 ? c1 : c2,
+          });
+        }
+      }
+
+      for (let i = skinStageSparks.length - 1; i >= 0; i--) {
+        const p = skinStageSparks[i];
+        p.life -= dt;
+        if (p.life <= 0) {
+          skinStageSparks.splice(i, 1);
+          continue;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (0.4 + alpha * 0.6), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 柔和聚光光暈
+      const halo = ctx.createRadialGradient(cx, cy, 8, cx, cy, 74);
+      halo.addColorStop(0, `${skin.accentColor}38`);
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 74, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 主角放大繪製（2.15 倍精細呈現）
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+      drawPilotSprite(ctx, skin, {
+        timeSec: t,
+        thrusting: skinStageThrusting,
+        trend: skinStageThrusting ? 'up' : Math.sin(t * 1.4) >= 0 ? 'up' : 'down',
+        vy: skinStageThrusting ? -220 : 60,
+        scale: 2.15,
+      });
+      ctx.restore();
+    }
+
+    skinStageRafId = requestAnimationFrame(tick);
+  };
+
+  skinStageRafId = requestAnimationFrame(tick);
+}
+
+function stopSkinStageLoop(): void {
+  if (skinStageRafId !== null) {
+    cancelAnimationFrame(skinStageRafId);
+    skinStageRafId = null;
+  }
+  skinStageThrusting = false;
+  skinStageSparks = [];
+  btnSkinTestThrust.classList.remove('firing');
+}
+
+function openSkinsModal(from: 'start' | 'lobby'): void {
+  engine.playUiClick();
+  skinsReturnTarget = from;
+  skinsModalOpen = true;
+  overlayStart.classList.add('hidden');
+  overlayLobby.classList.add('hidden');
+  overlaySkins.classList.remove('hidden');
+  updateSkinDetailPanel(engine.getSkinId());
+  renderSkinGrid();
+  startSkinStageLoop();
+}
+
+function closeSkinsModal(): void {
+  engine.playUiClick();
+  skinsModalOpen = false;
+  stopSkinStageLoop();
+  overlaySkins.classList.add('hidden');
+  if (skinsReturnTarget === 'lobby' && lobbyModalOpen) {
+    overlayLobby.classList.remove('hidden');
+  } else if (lastKnownPhase === 'menu') {
+    overlayStart.classList.remove('hidden');
+  }
+}
+
+function setStageThrust(firing: boolean): void {
+  skinStageThrusting = firing;
+  btnSkinTestThrust.classList.toggle('firing', firing);
+}
+
+btnOpenSkins.addEventListener('click', () => openSkinsModal('start'));
+btnLobbySkins.addEventListener('click', () => openSkinsModal('lobby'));
+btnSkinsDone.addEventListener('click', closeSkinsModal);
+
+for (const el of [btnSkinTestThrust, skinStageCanvas]) {
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    setStageThrust(true);
+  });
+}
+window.addEventListener('pointerup', () => {
+  if (skinStageThrusting) setStageThrust(false);
+});
+window.addEventListener('pointercancel', () => {
+  if (skinStageThrusting) setStageThrust(false);
+});
+window.addEventListener('keydown', (e) => {
+  if (!skinsModalOpen) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    setStageThrust(true);
+  } else if (e.code === 'Escape') {
+    closeSkinsModal();
+  }
+});
+window.addEventListener('keyup', (e) => {
+  if (skinsModalOpen && e.code === 'Space') {
+    setStageThrust(false);
+  }
+});
+
+// 初始化繪製首頁迷你人物頭像
+drawStartAvatarPreview(engine.getSkinId());
 
 // ==================== 股海知識圖鑑 & 快問快答 ====================
 

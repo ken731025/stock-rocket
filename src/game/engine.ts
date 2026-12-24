@@ -19,6 +19,7 @@ import {
 import { POWERUP_META, PowerupGenerator, applyMagnetPull, createInitialBuffs } from './powerups';
 import { generateRandomSeed } from './prng';
 import { GameRenderer } from './renderer';
+import { getSkinById, loadSavedSkinId, normalizeSkinId, saveSkinId } from './skins';
 import {
   KNOWLEDGE_CARD_MAP,
   QUIZ_QUESTION_MAP,
@@ -42,6 +43,7 @@ import type {
   RoomMember,
   RoomSnapshot,
   ScoreRecord,
+  SkinId,
   TrackSample,
 } from './types';
 
@@ -85,6 +87,7 @@ export class GameEngine {
   private difficulty: DifficultyId = 'trader';
   private player: PlayerState = createInitialPlayer();
   private playerName = '交易員';
+  private skinId: SkinId = 'classic';
 
   private awaitingLaunch = true;
   private localAlive = true;
@@ -145,6 +148,7 @@ export class GameEngine {
     this.analytics = new AnalyticsTracker();
     this.bestScore = this.leaderboard.getBestScore();
     this.playerName = this.leaderboard.getSavedPlayerName();
+    this.skinId = loadSavedSkinId();
     this.analytics.setPlayerName(this.playerName);
     this.analytics.start();
 
@@ -197,6 +201,24 @@ export class GameEngine {
     this.analytics.setPlayerName(this.playerName);
     this.emitHudSnapshot(this.market.sampleAt(this.player.x));
     return this.playerName;
+  }
+
+  public getSkinId(): SkinId {
+    return this.skinId;
+  }
+
+  public setSkinId(skinId: SkinId, playSound = true): SkinId {
+    const safe = saveSkinId(skinId);
+    const changed = safe !== this.skinId;
+    this.skinId = safe;
+    if (playSound) {
+      this.sound.playSkinEquip();
+    }
+    if (changed && this.multiplayer.isInRoom()) {
+      this.multiplayer.setLocalSkin(safe);
+    }
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return safe;
   }
 
   public getLeaderboardRecords(filter: DifficultyId | 'all' = 'all'): ScoreRecord[] {
@@ -340,14 +362,14 @@ export class GameEngine {
     this.sound.unlock();
     const cleanName = this.setPlayerName(name);
     this.analytics.setPresenceState('lobby');
-    this.multiplayer.createRoom(cleanName, this.difficulty);
+    this.multiplayer.createRoom(cleanName, this.difficulty, this.skinId);
   }
 
   public joinMultiplayerRoom(code: string, name: string): void {
     this.sound.unlock();
     const cleanName = this.setPlayerName(name);
     this.analytics.setPresenceState('lobby');
-    this.multiplayer.joinRoom(code, cleanName);
+    this.multiplayer.joinRoom(code, cleanName, this.skinId);
   }
 
   public startMultiplayerFromHost(): void {
@@ -713,12 +735,13 @@ export class GameEngine {
       this.sound.unlock();
 
       if (this.phase === 'menu') {
-        // 若正在開著多人大廳、排行榜、圖鑑或問答彈窗，不直接按 Space 誤觸單人開始
+        // 若正在開著多人大廳、排行榜、圖鑑、問答或造型衣櫃彈窗，不直接按 Space 誤觸單人開始
         const lobbyOpen = !document.getElementById('overlay-lobby')?.classList.contains('hidden');
         const lbOpen = !document.getElementById('overlay-leaderboard')?.classList.contains('hidden');
         const codexOpen = !document.getElementById('overlay-codex')?.classList.contains('hidden');
         const quizOpen = !document.getElementById('overlay-quiz')?.classList.contains('hidden');
-        if (!e.repeat && !lobbyOpen && !lbOpen && !codexOpen && !quizOpen) {
+        const skinsOpen = !document.getElementById('overlay-skins')?.classList.contains('hidden');
+        if (!e.repeat && !lobbyOpen && !lbOpen && !codexOpen && !quizOpen && !skinsOpen) {
           this.sound.playUiClick();
           this.startNewGame(false);
         }
@@ -729,7 +752,8 @@ export class GameEngine {
         const quizOpen = !document.getElementById('overlay-quiz')?.classList.contains('hidden');
         const codexOpen = !document.getElementById('overlay-codex')?.classList.contains('hidden');
         const lbOpen = !document.getElementById('overlay-leaderboard')?.classList.contains('hidden');
-        if (quizOpen || codexOpen || lbOpen) return;
+        const skinsOpen = !document.getElementById('overlay-skins')?.classList.contains('hidden');
+        if (quizOpen || codexOpen || lbOpen || skinsOpen) return;
         if (!e.repeat && performance.now() - this.gameOverAtMs >= GAME_CONFIG.restartLockoutMs) {
           if (this.mode === 'solo') {
             this.sound.playUiClick();
@@ -794,6 +818,7 @@ export class GameEngine {
         id: st.id,
         name: member?.name ?? '對手',
         color: member?.color ?? '#38bdf8',
+        skinId: normalizeSkinId(st.skinId ?? member?.skinId),
         x: st.x,
         y: st.y,
         targetX: st.x,
@@ -819,6 +844,9 @@ export class GameEngine {
       rp.score = st.score;
       rp.elapsedSec = st.elapsedSec;
       rp.hitReason = st.hitReason;
+      if (st.skinId) {
+        rp.skinId = normalizeSkinId(st.skinId);
+      }
     }
   }
 
@@ -1181,7 +1209,13 @@ export class GameEngine {
     if (this.buffs.turboSec > 0) {
       this.particles.emitTurboTrail(this.player.x, this.player.y);
     } else if (isThrusting) {
-      this.particles.emitRocketThrust(this.player.x, this.player.y, this.player.angle);
+      const localSkin = getSkinById(this.skinId);
+      this.particles.emitRocketThrust(
+        this.player.x,
+        this.player.y,
+        this.player.angle,
+        localSkin.particleColors
+      );
     }
     if (collision.inAlphaZone) {
       this.particles.emitAlphaSpark(this.player.x, this.player.y);
@@ -1194,6 +1228,7 @@ export class GameEngine {
       if (this.netSyncAccumMs >= GAME_CONFIG.multiSyncIntervalMs) {
         this.netSyncAccumMs = 0;
         this.multiplayer.sendLocalState({
+          skinId: this.skinId,
           x: this.player.x,
           y: this.player.y,
           vy: this.player.vy,
@@ -1536,6 +1571,7 @@ export class GameEngine {
       elapsedSec: this.elapsedSec,
       mode: this.mode,
       localPlayerColor: this.localPlayerColor,
+      localSkinId: this.skinId,
       selfSpotlightAlpha,
       isCountdown: this.countdownRemainSec > 0,
       corridorScale: this.corridorScale,
@@ -1600,6 +1636,7 @@ export class GameEngine {
       codexUnlockedCount: this.codex.getProgress().unlocked,
       codexTotalCount: this.codex.getProgress().total,
       playerName: this.playerName,
+      skinId: this.skinId,
     });
   }
 }

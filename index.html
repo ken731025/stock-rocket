@@ -188,7 +188,21 @@
             </div>
 
             <div class="player-name-bar">
-              <label for="input-start-name" class="player-name-label">👤 名稱</label>
+              <button
+                id="btn-open-skins"
+                class="skin-avatar-btn"
+                type="button"
+                title="點擊更換人物造型與專屬火焰皮膚"
+                aria-label="更換人物造型"
+              >
+                <canvas
+                  id="start-skin-preview"
+                  class="skin-avatar-canvas"
+                  width="76"
+                  height="76"
+                ></canvas>
+                <span class="skin-avatar-tag">🎨 造型</span>
+              </button>
               <input
                 id="input-start-name"
                 class="player-name-input"
@@ -196,6 +210,7 @@
                 maxlength="14"
                 placeholder="輸入你的代號（預設：交易員）"
                 autocomplete="nickname"
+                aria-label="玩家名稱"
               />
               <button
                 id="btn-random-name"
@@ -332,7 +347,12 @@
               <div class="members-box">
                 <div class="members-header">
                   <span class="section-label">房間內玩家</span>
-                  <span id="lobby-member-count" class="mono member-count">1 / 6</span>
+                  <div class="members-header-right">
+                    <button id="btn-lobby-skins" class="lobby-skin-btn" type="button">
+                      🎨 換造型
+                    </button>
+                    <span id="lobby-member-count" class="mono member-count">1 / 6</span>
+                  </div>
                 </div>
                 <div id="lobby-members-list" class="members-list"></div>
               </div>
@@ -347,6 +367,49 @@
             </button>
             <div id="lobby-wait-pill" class="wait-host-pill hidden">等待房主按下開始…</div>
             <button id="btn-lobby-close" class="secondary-btn" type="button">返回首頁</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 人物造型與皮膚衣櫃彈窗 -->
+      <section id="overlay-skins" class="overlay hidden">
+        <div class="modal-card skins-card">
+          <div class="modal-header">
+            <div class="brand-badge skin-badge">PILOT WARDROBE // 全免費角色造型庫</div>
+            <h2 class="modal-title">更換人物造型與專屬尾焰</h2>
+          </div>
+
+          <div class="modal-body">
+            <div class="skin-stage-wrap">
+              <canvas
+                id="skin-stage-canvas"
+                class="skin-stage-canvas"
+                aria-label="造型動態展示台"
+              ></canvas>
+              <button
+                id="btn-skin-test-thrust"
+                class="skin-thrust-btn"
+                type="button"
+                title="按住測試點火噴射效果（也可按住空白鍵）"
+              >
+                🔥 按住點火測試
+              </button>
+              <div class="skin-stage-info">
+                <div class="skin-stage-title-row">
+                  <strong id="skin-detail-name" class="skin-detail-name">🚀 太空交易員</strong>
+                  <span id="skin-detail-flame" class="skin-flame-pill">🔥 橘金烈焰</span>
+                </div>
+                <p id="skin-detail-tagline" class="skin-detail-tagline"></p>
+              </div>
+            </div>
+
+            <div id="skin-grid" class="skin-grid" role="radiogroup" aria-label="人物造型列表"></div>
+          </div>
+
+          <div class="btn-row modal-footer-row">
+            <button id="btn-skins-done" class="primary-btn" type="button">
+              ✓ 裝備完成・返回
+            </button>
           </div>
         </div>
       </section>
