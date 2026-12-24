@@ -1,3 +1,4 @@
+import { AnalyticsTracker } from './analytics';
 import { SoundEngine } from './audio';
 import { DIFFICULTY_PRESETS, GAME_CONFIG, MARKET_EVENTS, formatHitCauseReason } from './config';
 import { LeaderboardStore } from './leaderboard';
@@ -50,6 +51,7 @@ export class GameEngine {
   private sound: SoundEngine;
   private leaderboard: LeaderboardStore;
   private multiplayer: MultiplayerManager;
+  private analytics: AnalyticsTracker;
 
   private buffs: ActiveBuffs = createInitialBuffs();
   private corridorScale = 1.0;
@@ -116,6 +118,8 @@ export class GameEngine {
     this.particles = new ParticleSystem();
     this.sound = new SoundEngine();
     this.leaderboard = new LeaderboardStore();
+    this.analytics = new AnalyticsTracker();
+    this.analytics.start();
     this.bestScore = this.leaderboard.getBestScore();
     this.playerName = this.leaderboard.getSavedPlayerName();
 
@@ -182,12 +186,14 @@ export class GameEngine {
   public createMultiplayerRoom(name: string): void {
     this.sound.unlock();
     const cleanName = this.setPlayerName(name);
+    this.analytics.setPresenceState('lobby');
     this.multiplayer.createRoom(cleanName, this.difficulty);
   }
 
   public joinMultiplayerRoom(code: string, name: string): void {
     this.sound.unlock();
     const cleanName = this.setPlayerName(name);
+    this.analytics.setPresenceState('lobby');
     this.multiplayer.joinRoom(code, cleanName);
   }
 
@@ -352,6 +358,7 @@ export class GameEngine {
 
     this.sound.setThrusting(false);
     this.sound.syncMusicState(this.phase, 'NORMAL', awaitingLaunch);
+    this.analytics.setPresenceState('playing');
     this.emitHudSnapshot(startSample);
   }
 
@@ -395,6 +402,7 @@ export class GameEngine {
       this.rafId = null;
     }
     this.multiplayer.leaveRoom(false);
+    this.analytics.stop();
     this.sound.dispose();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleResize);
@@ -441,6 +449,7 @@ export class GameEngine {
     this.cameraY = s.centerY;
 
     this.sound.syncMusicState('menu', 'NORMAL', true);
+    this.analytics.setPresenceState('menu');
     this.emitHudSnapshot(s);
   }
 
@@ -1227,6 +1236,20 @@ export class GameEngine {
       this.sound.playNewRecord();
     }
     this.callbacks.onRecordsChange?.();
+
+    // 非阻塞上報完局數據至站長雲端後台（離線或阻擋靜默忽略）
+    this.analytics.trackGameOver({
+      playerName: this.playerName,
+      score: finalScore,
+      difficulty: this.difficulty,
+      mode: this.mode,
+      peakPrice: this.peakPrice,
+      maxCombo: this.player.maxCombo,
+      elapsedSec: this.elapsedSec,
+      hitCause: cause,
+      hitReason: this.hitReason,
+    });
+    this.analytics.setPresenceState('gameover');
 
     if (this.mode === 'multi') {
       this.multiplayer.sendLocalCrash({

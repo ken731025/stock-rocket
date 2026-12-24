@@ -1,0 +1,48 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'cuculaba@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    // 造訪流量紀錄：訪客僅能建立匿名紀錄，僅管理員能讀取／清理
+    match /visits/{visitId} {
+      allow create: if request.resource.data.keys().hasAll(['visitorId', 'dateKey', 'source', 'device', 'createdAtMs'])
+                    && request.resource.data.visitorId is string
+                    && request.resource.data.visitorId.size() <= 64
+                    && request.resource.data.dateKey is string
+                    && request.resource.data.dateKey.size() == 10
+                    && request.resource.data.source is string
+                    && request.resource.data.device is string
+                    && request.resource.data.createdAtMs is number;
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // 遊戲對局紀錄：訪客僅能建立完局成績，僅管理員能讀取／清理
+    match /games/{gameId} {
+      allow create: if request.resource.data.keys().hasAll(['visitorId', 'dateKey', 'score', 'difficulty', 'mode', 'createdAtMs'])
+                    && request.resource.data.visitorId is string
+                    && request.resource.data.visitorId.size() <= 64
+                    && request.resource.data.score is number
+                    && request.resource.data.score >= 0
+                    && request.resource.data.score <= 9999999
+                    && request.resource.data.difficulty in ['retail', 'trader', 'wallstreet']
+                    && request.resource.data.mode in ['solo', 'multi']
+                    && request.resource.data.createdAtMs is number;
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // 即時在線心跳：訪客僅能更新自己的匿名心跳，禁止讀取他人資料
+    match /presence/{visitorId} {
+      allow create, update: if visitorId.size() <= 64
+                            && request.resource.data.keys().hasAll(['lastSeenMs', 'device', 'source', 'state'])
+                            && request.resource.data.lastSeenMs is number
+                            && request.resource.data.state in ['menu', 'playing', 'lobby', 'gameover'];
+      allow read, delete: if isAdmin();
+    }
+  }
+}

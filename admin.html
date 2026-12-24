@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#050811" />
+    <title>STOCK ROCKET｜站長流量戰情室</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Noto+Sans+TC:wght@500;700;900&family=Space+Grotesk:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="admin-app">
+      <!-- 未登入／權限驗證閘門 -->
+      <main id="auth-gate" class="auth-gate">
+        <div class="auth-card">
+          <div class="badge">ADMIN ONLY // 伺服器安全規則保護</div>
+          <h1 class="auth-title">
+            <span class="green">STOCK</span> ROCKET
+          </h1>
+          <p class="auth-sub">站長專屬全網流量與對局戰情室</p>
+
+          <button id="btn-google-login" class="google-btn" type="button">
+            <span>🔐 使用站長 Google 帳號登入</span>
+          </button>
+
+          <div id="auth-message" class="auth-msg hidden"></div>
+
+          <a href="./" class="back-link">← 返回遊戲首頁</a>
+        </div>
+      </main>
+
+      <!-- 驗證通過後的即時戰情室 -->
+      <div id="dashboard" class="dashboard hidden">
+        <header class="dash-header">
+          <div class="dash-brand">
+            <div class="badge">LIVE ANALYTICS // 站長模式</div>
+            <h1><span class="green">STOCK</span> ROCKET 流量戰情室</h1>
+          </div>
+
+          <div class="dash-controls">
+            <label class="toggle-chip" title="過濾你在這台裝置上自己測試產生的流量">
+              <input id="chk-exclude-self" type="checkbox" checked />
+              <span>排除我自己測試流量</span>
+            </label>
+            <span id="admin-email" class="mono email-chip">cuculaba@gmail.com</span>
+            <a href="./" class="ghost-btn">🎮 回遊戲</a>
+            <button id="btn-logout" class="ghost-btn danger" type="button">登出</button>
+          </div>
+        </header>
+
+        <div id="dash-status" class="dash-status hidden"></div>
+
+        <!-- 6 大即時 KPI 卡片 -->
+        <section class="kpi-grid">
+          <article class="kpi-card online">
+            <div class="kpi-label"><span class="pulse-dot"></span>即時在線人數（2 分內）</div>
+            <div id="kpi-online" class="mono kpi-val">0</div>
+            <div id="kpi-online-sub" class="kpi-sub">目前 0 人飛行中</div>
+          </article>
+
+          <article class="kpi-card">
+            <div class="kpi-label">今日造訪 (PV / UV)</div>
+            <div id="kpi-today-pv" class="mono kpi-val">0 / 0</div>
+            <div id="kpi-today-games" class="kpi-sub">今日開局 0 場</div>
+          </article>
+
+          <article class="kpi-card">
+            <div class="kpi-label">累積造訪 (PV / UV)</div>
+            <div id="kpi-total-pv" class="mono kpi-val">0 / 0</div>
+            <div class="kpi-sub">不重複訪客依裝置去重</div>
+          </article>
+
+          <article class="kpi-card">
+            <div class="kpi-label">累積總開局場數</div>
+            <div id="kpi-total-games" class="mono kpi-val">0</div>
+            <div id="kpi-mode-split" class="kpi-sub">單人 0 ・ 多人 0</div>
+          </article>
+
+          <article class="kpi-card gold">
+            <div class="kpi-label">全網最高分紀錄</div>
+            <div id="kpi-top-score" class="mono kpi-val">0</div>
+            <div id="kpi-top-meta" class="kpi-sub">尚無紀錄</div>
+          </article>
+
+          <article class="kpi-card">
+            <div class="kpi-label">平均分數 / 存活秒數</div>
+            <div id="kpi-avg" class="mono kpi-val">0</div>
+            <div id="kpi-avg-sec" class="kpi-sub">平均存活 0.0 秒</div>
+          </article>
+        </section>
+
+        <!-- 近 14 天趨勢圖 -->
+        <section class="panel chart-panel">
+          <div class="panel-head">
+            <div>
+              <h2>近 14 天流量與開局趨勢（台灣時間）</h2>
+              <p class="panel-sub">綠條：不重複訪客 UV｜藍條：造訪人次 PV｜紫線：完局場數</p>
+            </div>
+            <div id="chart-hover-detail" class="mono hover-pill">移至長條查看單日數據</div>
+          </div>
+          <div id="trend-chart" class="trend-chart"></div>
+        </section>
+
+        <!-- 來源 / 裝置 / 難度 / 爆倉死因 4 大分佈 -->
+        <section class="breakdown-grid">
+          <article class="panel">
+            <h2>🌐 流量來源分析</h2>
+            <p class="panel-sub">Threads、邀請房連結與各平台佔比</p>
+            <div id="bd-source" class="bar-list"></div>
+          </article>
+
+          <article class="panel">
+            <h2>📱 裝置類型佔比</h2>
+            <p class="panel-sub">iPhone / Android / 電腦桌面比例</p>
+            <div id="bd-device" class="bar-list"></div>
+          </article>
+
+          <article class="panel">
+            <h2>⚡ 難度選擇偏好</h2>
+            <p class="panel-sub">各難度累積開局次數分佈</p>
+            <div id="bd-difficulty" class="bar-list"></div>
+          </article>
+
+          <article class="panel">
+            <h2>💥 全網爆倉死因榜</h2>
+            <p class="panel-sub">大家都是怎麼墜機的？</p>
+            <div id="bd-death" class="bar-list"></div>
+          </article>
+        </section>
+
+        <!-- 全網最新對局明細 & Top 25 高分榜 -->
+        <section class="panel table-panel">
+          <div class="panel-head">
+            <div class="tabs">
+              <button type="button" class="tab-btn active" data-table-tab="recent">
+                🕒 最新對局紀錄（最近 60 場）
+              </button>
+              <button type="button" class="tab-btn" data-table-tab="top">
+                🏆 全網最高分 Top 25
+              </button>
+            </div>
+            <span id="table-count" class="mono hover-pill">0 筆</span>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>時間</th>
+                  <th>玩家暱稱</th>
+                  <th>分數</th>
+                  <th>難度</th>
+                  <th>模式</th>
+                  <th>最高股價</th>
+                  <th>存活</th>
+                  <th>爆倉原因</th>
+                  <th>裝置 / 來源</th>
+                </tr>
+              </thead>
+              <tbody id="games-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script type="module" src="/src/admin/admin.ts"></script>
+  </body>
+</html>
