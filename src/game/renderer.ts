@@ -1,0 +1,784 @@
+import { GAME_CONFIG } from './config';
+import type { Particle } from './particles';
+import type { PlayerState, TrackPoint, TrackSample } from './types';
+
+export interface RenderContextState {
+  width: number;
+  height: number;
+  timeSec: number;
+  cameraX: number;
+  cameraY: number;
+  playerScreenX: number;
+  points: readonly TrackPoint[];
+  player: PlayerState;
+  currentSample: TrackSample;
+  particles: readonly Particle[];
+  shakeTime: number;
+  crashFlash: number;
+  isDead: boolean;
+  awaitingLaunch: boolean;
+}
+
+export class GameRenderer {
+  private ctx: CanvasRenderingContext2D;
+  private hatchPattern: CanvasPattern | null = null;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('無法取得 2D Canvas 繪圖環境');
+    }
+    this.ctx = ctx;
+    this.hatchPattern = this.createDangerHatchPattern();
+  }
+
+  public resize(): { width: number; height: number } {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    this.canvas.width = Math.floor(width * dpr);
+    this.canvas.height = Math.floor(height * dpr);
+    this.canvas.style.width = `${width}px`;
+    this.canvas.style.height = `${height}px`;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { width, height };
+  }
+
+  public render(state: RenderContextState): void {
+    const { ctx } = this;
+    const { width, height } = state;
+
+    ctx.save();
+
+    // 失敗碰撞時的鏡頭震動
+    if (state.shakeTime > 0) {
+      const mag = Math.min(14, state.shakeTime * 34);
+      const sx = (Math.random() - 0.5) * mag * 2;
+      const sy = (Math.random() - 0.5) * mag * 2;
+      ctx.translate(sx, sy);
+    }
+
+    const worldToScreenX = (wx: number) => wx - state.cameraX + state.playerScreenX;
+    const worldToScreenY = (wy: number) => wy - state.cameraY + height * 0.5;
+
+    // 1. 深色金融終端背景、格線、價格軸與成交量柱
+    this.drawTerminalBackground(state, worldToScreenX, worldToScreenY);
+
+    // 取出畫面可見範圍內的軌道點
+    const visiblePts = this.sliceVisiblePoints(state.points, state.cameraX, state.playerScreenX, width);
+
+    if (visiblePts.length >= 2) {
+      // 2. 布林通道內部光帶與外部危險區遮罩
+      this.drawCorridorAndDangerZones(
+        state,
+        visiblePts,
+        worldToScreenX,
+        worldToScreenY
+      );
+
+      // 3. 股票主折線（上漲霓虹綠、下跌霓虹紅）與即時現價虛線
+      this.drawStockLine(state, visiblePts, worldToScreenX, worldToScreenY);
+    }
+
+    // 4. 飛行尾跡、粒子特效與揹火箭的角色
+    this.drawPlayerTrail(state, worldToScreenX, worldToScreenY);
+    this.drawParticles(state.particles, worldToScreenX, worldToScreenY);
+
+    if (!state.isDead) {
+      this.drawRocketPilot(state, worldToScreenX, worldToScreenY);
+    }
+
+    // 5. 價格軸現價浮動標籤（最上層避免被遮罩蓋住）
+    this.drawLivePriceTag(state, worldToScreenY);
+
+    // 6. 碰撞紅光閃爍衝擊層
+    if (state.crashFlash > 0) {
+      const grad = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.5,
+        Math.min(width, height) * 0.2,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72
+      );
+      grad.addColorStop(0, `rgba(255, 51, 102, ${state.crashFlash * 0.1})`);
+      grad.addColorStop(1, `rgba(255, 30, 80, ${state.crashFlash * 0.55})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    ctx.restore();
+  }
+
+  private drawTerminalBackground(
+    state: RenderContextState,
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    const { width, height, cameraX, cameraY } = state;
+
+    // 深藍黑漸層底色
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+    bgGrad.addColorStop(0, GAME_CONFIG.colors.bgTop);
+    bgGrad.addColorStop(1, GAME_CONFIG.colors.bgBottom);
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(-20, -20, width + 40, height + 40);
+
+    // 垂直時間軸格線
+    const timeStep = 120;
+    const firstWorldX = Math.floor((cameraX - state.playerScreenX) / timeStep) * timeStep;
+    const lastWorldX = cameraX - state.playerScreenX + width + timeStep;
+
+    ctx.lineWidth = 1;
+    for (let wx = firstWorldX; wx <= lastWorldX; wx += timeStep) {
+      const sx = Math.round(toSX(wx)) + 0.5;
+      const isMajor = Math.round(wx / timeStep) % 3 === 0;
+      ctx.strokeStyle = isMajor ? GAME_CONFIG.colors.gridMajor : GAME_CONFIG.colors.gridMinor;
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, height);
+      ctx.stroke();
+    }
+
+    // 水平股價刻度格線（每 $5 一條，每 $10 為主線並顯示右側股價標籤）
+    const priceStep = 5;
+    const topWorldY = cameraY - height * 0.55;
+    const bottomWorldY = cameraY + height * 0.55;
+    const maxPrice = Math.ceil((GAME_CONFIG.startPrice - topWorldY / GAME_CONFIG.pixelsPerDollar) / priceStep) * priceStep;
+    const minPrice = Math.floor((GAME_CONFIG.startPrice - bottomWorldY / GAME_CONFIG.pixelsPerDollar) / priceStep) * priceStep;
+
+    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+
+    for (let price = minPrice; price <= maxPrice; price += priceStep) {
+      if (price < 0) continue;
+      const wy = (GAME_CONFIG.startPrice - price) * GAME_CONFIG.pixelsPerDollar;
+      const sy = Math.round(toSY(wy)) + 0.5;
+      if (sy < -10 || sy > height + 10) continue;
+
+      const isMajor = price % 10 === 0;
+      ctx.strokeStyle = isMajor ? GAME_CONFIG.colors.gridMajor : GAME_CONFIG.colors.gridMinor;
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.lineTo(width - 66, sy);
+      ctx.stroke();
+
+      if (isMajor) {
+        ctx.fillStyle = GAME_CONFIG.colors.axisText;
+        ctx.fillText(`$${price.toFixed(0)}`, width - 10, sy);
+      }
+    }
+
+    // 底部成交量柱狀圖（裝飾強化看盤終端感）
+    const pts = state.points;
+    const barMaxH = Math.min(76, height * 0.12);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const sx = toSX(p.x);
+      if (sx < -20 || sx > width + 20) continue;
+      const bh = p.volume * barMaxH;
+      ctx.fillStyle =
+        p.trend === 'up'
+          ? 'rgba(0, 255, 136, 0.08)'
+          : 'rgba(255, 51, 102, 0.09)';
+      ctx.fillRect(sx - 6, height - bh, 12, bh);
+    }
+  }
+
+  private drawCorridorAndDangerZones(
+    state: RenderContextState,
+    pts: TrackPoint[],
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    const { width, height } = state;
+
+    // A. 通道內部分段光帶填充（上漲淡綠、下跌淡紅）
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const ax = toSX(a.x);
+      const bx = toSX(b.x);
+      const aTop = toSY(a.y - a.halfWidth);
+      const aBot = toSY(a.y + a.halfWidth);
+      const bTop = toSY(b.y - b.halfWidth);
+      const bBot = toSY(b.y + b.halfWidth);
+
+      ctx.beginPath();
+      ctx.moveTo(ax, aTop);
+      ctx.lineTo(bx + 0.6, bTop);
+      ctx.lineTo(bx + 0.6, bBot);
+      ctx.lineTo(ax, aBot);
+      ctx.closePath();
+
+      ctx.fillStyle = b.trend === 'up' ? GAME_CONFIG.colors.upFill : GAME_CONFIG.colors.downFill;
+      ctx.fill();
+    }
+
+    // B. 通道中央精準跟單安全提示帶（柔和虛線邊）
+    ctx.save();
+    ctx.setLineDash([6, 8]);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = state.player.inAlphaZone
+      ? 'rgba(251, 191, 36, 0.34)'
+      : 'rgba(251, 191, 36, 0.12)';
+    const alphaRatio = GAME_CONFIG.alphaZoneThreshold;
+
+    ctx.beginPath();
+    pts.forEach((p, idx) => {
+      const sx = toSX(p.x);
+      const sy = toSY(p.y - p.halfWidth * alphaRatio);
+      if (idx === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
+    ctx.stroke();
+
+    ctx.beginPath();
+    pts.forEach((p, idx) => {
+      const sx = toSX(p.x);
+      const sy = toSY(p.y + p.halfWidth * alphaRatio);
+      if (idx === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
+    ctx.stroke();
+    ctx.restore();
+
+    // C. 通道上下外部的危險區域暗化遮罩 + 警示斜紋
+    const firstX = Math.min(-20, toSX(pts[0].x));
+    const lastX = Math.max(width + 20, toSX(pts[pts.length - 1].x));
+
+    // 上危險區多邊形
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(firstX, -30);
+    ctx.lineTo(lastX, -30);
+    for (let i = pts.length - 1; i >= 0; i--) {
+      ctx.lineTo(toSX(pts[i].x), toSY(pts[i].y - pts[i].halfWidth));
+    }
+    ctx.closePath();
+    ctx.fillStyle = GAME_CONFIG.colors.dangerMask;
+    ctx.fill();
+    if (this.hatchPattern) {
+      ctx.fillStyle = this.hatchPattern;
+      ctx.fill();
+    }
+
+    // 下危險區多邊形
+    ctx.beginPath();
+    ctx.moveTo(firstX, height + 30);
+    ctx.lineTo(lastX, height + 30);
+    for (let i = pts.length - 1; i >= 0; i--) {
+      ctx.lineTo(toSX(pts[i].x), toSY(pts[i].y + pts[i].halfWidth));
+    }
+    ctx.closePath();
+    ctx.fillStyle = GAME_CONFIG.colors.dangerMask;
+    ctx.fill();
+    if (this.hatchPattern) {
+      ctx.fillStyle = this.hatchPattern;
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // D. 發光的布林通道上下邊界線（碰到即失敗的邊緣）
+    this.drawCorridorBoundaryEdge(pts, toSX, toSY, 'top', state.player.dangerTop, state.timeSec);
+    this.drawCorridorBoundaryEdge(
+      pts,
+      toSX,
+      toSY,
+      'bottom',
+      state.player.dangerBottom,
+      state.timeSec
+    );
+
+    // E. 當角色過於貼近上緣或下緣時，在該側局部綻放強烈警示紅光
+    if (state.player.dangerTop > 0.05) {
+      this.drawProximityAlertGlow(
+        state.playerScreenX,
+        toSY(state.currentSample.upperY),
+        state.player.dangerTop,
+        state.timeSec
+      );
+    }
+    if (state.player.dangerBottom > 0.05) {
+      this.drawProximityAlertGlow(
+        state.playerScreenX,
+        toSY(state.currentSample.lowerY),
+        state.player.dangerBottom,
+        state.timeSec
+      );
+    }
+  }
+
+  private drawCorridorBoundaryEdge(
+    pts: TrackPoint[],
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number,
+    side: 'top' | 'bottom',
+    dangerLevel: number,
+    timeSec: number
+  ): void {
+    const { ctx } = this;
+    const sign = side === 'top' ? -1 : 1;
+    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 14);
+    const alertMix = dangerLevel > 0.1 ? dangerLevel * (0.65 + 0.35 * pulse) : 0;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const ax = toSX(a.x);
+      const ay = toSY(a.y + sign * a.halfWidth);
+      const bx = toSX(b.x);
+      const by = toSY(b.y + sign * b.halfWidth);
+
+      const isUp = b.trend === 'up';
+      const glowColor =
+        alertMix > 0.25
+          ? `rgba(255, 60, 80, ${0.42 + alertMix * 0.45})`
+          : isUp
+            ? 'rgba(0, 255, 136, 0.28)'
+            : 'rgba(255, 51, 102, 0.32)';
+      const coreColor =
+        alertMix > 0.35
+          ? '#ff5277'
+          : isUp
+            ? 'rgba(74, 255, 178, 0.9)'
+            : 'rgba(255, 92, 132, 0.92)';
+
+      // 外光暈層
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.strokeStyle = glowColor;
+      ctx.lineWidth = 8 + alertMix * 5;
+      ctx.stroke();
+
+      // 高亮核心邊線
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.strokeStyle = coreColor;
+      ctx.lineWidth = 2.4 + alertMix * 1.1;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawProximityAlertGlow(
+    sx: number,
+    sy: number,
+    intensity: number,
+    timeSec: number
+  ): void {
+    const { ctx } = this;
+    const pulse = 0.75 + 0.25 * Math.sin(timeSec * 22);
+    const r = 46 + intensity * 38;
+    const grad = ctx.createRadialGradient(sx, sy, 2, sx, sy, r);
+    grad.addColorStop(0, `rgba(255, 45, 85, ${intensity * 0.75 * pulse})`);
+    grad.addColorStop(0.5, `rgba(255, 110, 40, ${intensity * 0.32 * pulse})`);
+    grad.addColorStop(1, 'rgba(255, 45, 85, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private drawStockLine(
+    state: RenderContextState,
+    pts: TrackPoint[],
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // 現價參考水平虛線
+    const liveY = toSY(state.currentSample.centerY);
+    ctx.save();
+    ctx.setLineDash([4, 5]);
+    ctx.strokeStyle =
+      state.currentSample.trend === 'up'
+        ? 'rgba(0, 255, 136, 0.34)'
+        : 'rgba(255, 51, 102, 0.36)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(state.playerScreenX, liveY);
+    ctx.lineTo(state.width - 66, liveY);
+    ctx.stroke();
+    ctx.restore();
+
+    // 股票折線（上漲霓虹綠往右上延伸、下跌霓虹紅往右下延伸）
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const ax = toSX(a.x);
+      const ay = toSY(a.y);
+      const bx = toSX(b.x);
+      const by = toSY(b.y);
+      const isUp = b.trend === 'up';
+
+      // 外發光層
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.strokeStyle = isUp ? GAME_CONFIG.colors.upGlow : GAME_CONFIG.colors.downGlow;
+      ctx.lineWidth = 9;
+      ctx.stroke();
+
+      // 明亮核心線
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.strokeStyle = isUp ? GAME_CONFIG.colors.upMain : GAME_CONFIG.colors.downMain;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+
+      // 白亮高光中心絲
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // 在漲跌反轉拐點加上明亮小節點
+    for (let i = 1; i < pts.length - 1; i++) {
+      const prev = pts[i];
+      const next = pts[i + 1];
+      if (prev.trend !== next.trend) {
+        const sx = toSX(prev.x);
+        const sy = toSY(prev.y);
+        ctx.fillStyle = next.trend === 'up' ? GAME_CONFIG.colors.upMain : GAME_CONFIG.colors.downMain;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 目前市場基準點游標
+    const dotX = state.playerScreenX;
+    ctx.fillStyle =
+      state.currentSample.trend === 'up' ? GAME_CONFIG.colors.upMain : GAME_CONFIG.colors.downMain;
+    ctx.beginPath();
+    ctx.arc(dotX, liveY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawPlayerTrail(
+    state: RenderContextState,
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const trail = state.player.trail;
+    if (trail.length < 2) return;
+
+    const { ctx } = this;
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    for (let i = 1; i < trail.length; i++) {
+      const prev = trail[i - 1];
+      const curr = trail[i];
+      const ratio = i / trail.length;
+
+      ctx.beginPath();
+      ctx.moveTo(toSX(prev.x), toSY(prev.y));
+      ctx.lineTo(toSX(curr.x), toSY(curr.y));
+
+      if (curr.alphaZone) {
+        ctx.strokeStyle = `rgba(251, 191, 36, ${ratio * 0.72})`;
+        ctx.lineWidth = 2 + ratio * 5.5;
+      } else if (curr.thrusting) {
+        ctx.strokeStyle = `rgba(255, 138, 0, ${ratio * 0.6})`;
+        ctx.lineWidth = 1.8 + ratio * 4.5;
+      } else {
+        ctx.strokeStyle = `rgba(56, 189, 248, ${ratio * 0.45})`;
+        ctx.lineWidth = 1.5 + ratio * 3.2;
+      }
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawParticles(
+    particles: readonly Particle[],
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    ctx.save();
+
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const alpha = Math.max(0, p.life / p.maxLife);
+      const sx = toSX(p.x);
+      const sy = toSY(p.y);
+
+      ctx.globalAlpha = alpha;
+      if (p.glow) {
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 10;
+      } else {
+        ctx.shadowBlur = 0;
+      }
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(0.8, p.size * (p.kind === 'smoke' ? 1 : alpha * 0.7 + 0.3)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * 繪製揹著雙噴口火箭的霓虹飛行員角色
+   */
+  private drawRocketPilot(
+    state: RenderContextState,
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    const { player, timeSec, currentSample } = state;
+    const sx = toSX(player.x);
+    const sy = toSY(player.y);
+
+    ctx.save();
+    ctx.translate(sx, sy);
+
+    // 精準跟單黃金光環
+    if (player.inAlphaZone) {
+      const pulse = 1 + 0.08 * Math.sin(timeSec * 12);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 5]);
+      ctx.rotate(timeSec * 2.6);
+      ctx.beginPath();
+      ctx.arc(0, 0, 25 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.rotate(player.angle);
+
+    // 1. 火箭噴射尾焰（按住空白鍵時噴出動態高溫火焰；未按時微弱待機藍火）
+    if (player.thrusting) {
+      const flameLen = 22 + Math.sin(timeSec * 55) * 7 + Math.random() * 6;
+      const flameGrad = ctx.createLinearGradient(-15, 7, -15 - flameLen * 0.7, 7 + flameLen);
+      flameGrad.addColorStop(0, '#ffffff');
+      flameGrad.addColorStop(0.28, '#fde047');
+      flameGrad.addColorStop(0.68, '#ff6b00');
+      flameGrad.addColorStop(1, 'rgba(255, 30, 80, 0)');
+
+      ctx.save();
+      ctx.fillStyle = flameGrad;
+      ctx.shadowColor = '#ff7b00';
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.moveTo(-19, 8);
+      ctx.lineTo(-10, 8);
+      ctx.lineTo(-15 - flameLen * 0.45, 10 + flameLen);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else {
+      // 未按時微弱待機藍色離子光
+      const idleLen = 7 + Math.sin(timeSec * 12) * 2;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(-17.5, 9);
+      ctx.lineTo(-12.5, 9);
+      ctx.lineTo(-15, 9 + idleLen);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 2. 背後火箭背包（金屬銀紅火箭筒）
+    ctx.save();
+    // 火箭筒身
+    const packGrad = ctx.createLinearGradient(-20, -10, -8, 10);
+    packGrad.addColorStop(0, '#e2e8f0');
+    packGrad.addColorStop(0.5, '#94a3b8');
+    packGrad.addColorStop(1, '#475569');
+    ctx.fillStyle = packGrad;
+    ctx.beginPath();
+    ctx.roundRect(-20, -8, 11, 17, 4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // 火箭頂部紅翼尖錐
+    ctx.fillStyle = '#ff3366';
+    ctx.beginPath();
+    ctx.moveTo(-20, -6);
+    ctx.lineTo(-14.5, -14);
+    ctx.lineTo(-9, -6);
+    ctx.closePath();
+    ctx.fill();
+
+    // 火箭底部噴嘴
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.moveTo(-18.5, 9);
+    ctx.lineTo(-10.5, 9);
+    ctx.lineTo(-9.5, 12.5);
+    ctx.lineTo(-19.5, 12.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // 3. 飛行員身體（深色科技飛行服）
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-8, -4, 16, 17, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // 胸口發光漲跌能量核心
+    ctx.fillStyle =
+      currentSample.trend === 'up' ? GAME_CONFIG.colors.upMain : GAME_CONFIG.colors.downMain;
+    ctx.beginPath();
+    ctx.arc(2, 4, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 雙腳（微曲飛行姿態）
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-3, 12);
+    ctx.lineTo(-7, 17);
+    ctx.moveTo(4, 12);
+    ctx.lineTo(2, 18);
+    ctx.stroke();
+
+    // 4. 太空頭盔與霓虹發光護目鏡
+    ctx.save();
+    ctx.fillStyle = '#f8fafc';
+    ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(1, -10, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 護目鏡面（映射市場綠/紅霓虹反光）
+    const visorGrad = ctx.createLinearGradient(0, -16, 11, -5);
+    if (currentSample.trend === 'up') {
+      visorGrad.addColorStop(0, '#064e3b');
+      visorGrad.addColorStop(0.5, '#00ff88');
+      visorGrad.addColorStop(1, '#0284c7');
+    } else {
+      visorGrad.addColorStop(0, '#4c0519');
+      visorGrad.addColorStop(0.5, '#ff3366');
+      visorGrad.addColorStop(1, '#f97316');
+    }
+    ctx.fillStyle = visorGrad;
+    ctx.beginPath();
+    ctx.roundRect(1, -15, 10.5, 9.5, 4.5);
+    ctx.fill();
+
+    // 護目鏡高光條
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(6.5, -12.8, 3.2, 1.3, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    // 起飛等待中的柔和脈衝光圈提示
+    if (state.awaitingLaunch) {
+      const r = 28 + Math.sin(timeSec * 5) * 4;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(0, 255, 136, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawLivePriceTag(
+    state: RenderContextState,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    const { width, height, currentSample } = state;
+    const sy = Math.max(76, Math.min(height - 26, toSY(currentSample.centerY)));
+    const tagW = 64;
+    const tagH = 22;
+    const x = width - tagW - 4;
+    const y = sy - tagH * 0.5;
+    const isUp = currentSample.trend === 'up';
+
+    ctx.save();
+    ctx.fillStyle = isUp ? '#00d974' : '#ff2e63';
+    ctx.beginPath();
+    ctx.roundRect(x, y, tagW, tagH, 5);
+    ctx.fill();
+
+    ctx.fillStyle = '#04100b';
+    ctx.font = '800 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`$${currentSample.price.toFixed(1)}`, x + tagW * 0.5, sy + 0.5);
+    ctx.restore();
+  }
+
+  private sliceVisiblePoints(
+    points: readonly TrackPoint[],
+    cameraX: number,
+    playerScreenX: number,
+    width: number
+  ): TrackPoint[] {
+    const minX = cameraX - playerScreenX - GAME_CONFIG.segmentDx * 3;
+    const maxX = cameraX - playerScreenX + width + GAME_CONFIG.segmentDx * 3;
+    const result: TrackPoint[] = [];
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      if (p.x >= minX && p.x <= maxX) {
+        result.push(p);
+      }
+    }
+    return result;
+  }
+
+  private createDangerHatchPattern(): CanvasPattern | null {
+    if (typeof document === 'undefined') return null;
+    const tile = document.createElement('canvas');
+    tile.width = 18;
+    tile.height = 18;
+    const tctx = tile.getContext('2d');
+    if (!tctx) return null;
+
+    tctx.strokeStyle = GAME_CONFIG.colors.dangerHatch;
+    tctx.lineWidth = 2;
+    tctx.beginPath();
+    tctx.moveTo(-4, 18);
+    tctx.lineTo(18, -4);
+    tctx.moveTo(0, 22);
+    tctx.lineTo(22, 0);
+    tctx.stroke();
+
+    return this.ctx.createPattern(tile, 'repeat');
+  }
+}

@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>STOCK ROCKET｜股海火箭</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Noto+Sans+TC:wght@500;700;900&family=Space+Grotesk:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Stock Rocket 遊戲畫布"></canvas>
+
+      <!-- 頂部交易終端 HUD -->
+      <header id="hud" class="hud" aria-live="polite">
+        <div class="hud-left">
+          <div class="ticker-card">
+            <div class="ticker-symbol">
+              <span class="live-dot"></span>
+              <span>STRK / USD</span>
+            </div>
+            <div class="ticker-price-row">
+              <span id="hud-price" class="mono price-val">$100.00</span>
+              <span id="hud-change" class="mono change-pill up">▲ +0.00%</span>
+            </div>
+          </div>
+
+          <div class="score-card">
+            <div class="metric">
+              <span class="metric-label">SCORE</span>
+              <span id="hud-score" class="mono metric-val">0</span>
+            </div>
+            <div class="metric divider">
+              <span class="metric-label">BEST</span>
+              <span id="hud-best" class="mono metric-val accent-gold">0</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-center">
+          <div id="hud-event" class="event-banner event-normal">
+            <span id="hud-event-icon" class="event-icon">●</span>
+            <div class="event-text">
+              <span id="hud-event-title" class="event-title">盤整蓄勢中</span>
+              <span id="hud-event-sub" class="event-sub">穩定震盪・保持在通道中央</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <div id="hud-combo-card" class="combo-card">
+            <div class="combo-top">
+              <span class="metric-label">跟單倍率</span>
+              <span id="hud-combo" class="mono combo-val">x1.0</span>
+            </div>
+            <div class="combo-bar-track">
+              <div id="hud-combo-fill" class="combo-bar-fill"></div>
+            </div>
+          </div>
+
+          <div class="time-card">
+            <span class="metric-label">TIME</span>
+            <span id="hud-time" class="mono time-val">00:00</span>
+          </div>
+
+          <div class="hud-actions">
+            <button id="btn-bgm" class="icon-btn audio-on" type="button" title="背景音樂開關 (B)" aria-label="切換背景音樂" aria-pressed="true">
+              🎵
+            </button>
+            <button id="btn-sfx" class="icon-btn audio-on" type="button" title="遊戲音效開關 (M)" aria-label="切換遊戲音效" aria-pressed="true">
+              🔊
+            </button>
+            <button id="btn-pause" class="icon-btn" type="button" title="暫停 (P / Esc)" aria-label="暫停遊戲">
+              ⏸
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 飛行中起飛引導提示 -->
+      <div id="launch-hint" class="launch-hint hidden">
+        <span class="keycap">SPACE</span>
+        <span>按住空白鍵或螢幕點擊噴射起飛・跟緊股票走勢！</span>
+      </div>
+
+      <!-- 開始畫面 -->
+      <section id="overlay-start" class="overlay">
+        <div class="modal-card start-card">
+          <div class="brand-badge">LIVE MARKET ARCADE // 暗黑交易終端</div>
+          <h1 class="game-title">
+            <span class="title-green">STOCK</span>
+            <span class="title-white">ROCKET</span>
+          </h1>
+          <p class="game-subtitle">揹上火箭，駕馭暴漲綠線與閃崩紅線，絕不能撞上通道邊緣！</p>
+
+          <div class="controls-grid">
+            <div class="control-item">
+              <div class="control-icon up-glow">▲</div>
+              <div>
+                <div class="control-title">按住 <span class="keycap-inline">SPACE</span> / 左鍵 / 觸控</div>
+                <div class="control-desc">火箭點火噴氣，持續向上拉升</div>
+              </div>
+            </div>
+            <div class="control-item">
+              <div class="control-icon down-glow">▼</div>
+              <div>
+                <div class="control-title">放開按鍵</div>
+                <div class="control-desc">關閉噴射，順著氣流緩慢降落</div>
+              </div>
+            </div>
+            <div class="control-item">
+              <div class="control-icon gold-glow">✦</div>
+              <div>
+                <div class="control-title">緊貼中間股價折線</div>
+                <div class="control-desc">觸發精準跟單連擊，分數最高 x5 倍</div>
+              </div>
+            </div>
+            <div class="control-item">
+              <div class="control-icon danger-glow">✕</div>
+              <div>
+                <div class="control-title">避開上下發光邊界</div>
+                <div class="control-desc">觸碰通道上緣或下緣立即爆倉重來</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="difficulty-section">
+            <span class="section-label">市場難度選擇</span>
+            <div class="difficulty-group" role="radiogroup" aria-label="難度選擇">
+              <button type="button" class="diff-btn" data-difficulty="retail">
+                <strong>散戶新手</strong>
+                <span>寬通道・較緩慢</span>
+              </button>
+              <button type="button" class="diff-btn active" data-difficulty="trader">
+                <strong>專業操盤</strong>
+                <span>標準平衡體驗</span>
+              </button>
+              <button type="button" class="diff-btn" data-difficulty="wallstreet">
+                <strong>華爾街極限</strong>
+                <span>高波動・快節奏</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="start-footer">
+            <button id="btn-start" class="primary-btn" type="button">
+              <span>啟動火箭・開始交易</span>
+              <span class="btn-hint">SPACE</span>
+            </button>
+            <div class="best-strip">
+              歷史最高分：<strong id="start-best" class="mono accent-gold">0</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 暫停畫面 -->
+      <section id="overlay-pause" class="overlay hidden">
+        <div class="modal-card compact-card">
+          <div class="brand-badge">MARKET HALTED</div>
+          <h2 class="modal-title">交易暫停</h2>
+          <p class="modal-desc">調整呼吸，準備好再重返盤面。</p>
+          <div class="btn-row">
+            <button id="btn-resume" class="primary-btn" type="button">繼續飛行 (P)</button>
+            <button id="btn-pause-restart" class="secondary-btn" type="button">重新開局 (R)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 失敗結算畫面 -->
+      <section id="overlay-gameover" class="overlay hidden">
+        <div class="modal-card gameover-card">
+          <div class="crash-badge">LIQUIDATED // 爆倉出局</div>
+          <h2 id="go-reason" class="modal-title crash-title">觸碰通道邊緣</h2>
+          <div id="go-new-record" class="new-record-pill hidden">★ 刷新歷史最高紀錄！</div>
+
+          <div class="stats-grid">
+            <div class="stat-box highlight">
+              <span class="stat-label">本局得分</span>
+              <span id="go-score" class="mono stat-value">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">歷史最高</span>
+              <span id="go-best" class="mono stat-value accent-gold">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">最高股價</span>
+              <span id="go-peak-price" class="mono stat-value up-text">$100.00</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">最終股價</span>
+              <span id="go-final-price" class="mono stat-value">$100.00</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">最高跟單倍率</span>
+              <span id="go-max-combo" class="mono stat-value">x1.0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">存活時間</span>
+              <span id="go-time" class="mono stat-value">00:00</span>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="btn-restart" class="primary-btn" type="button">
+              <span>一鍵重來</span>
+              <span class="btn-hint">SPACE / R</span>
+            </button>
+            <button id="btn-menu" class="secondary-btn" type="button">返回首頁</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
