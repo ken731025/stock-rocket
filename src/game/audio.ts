@@ -1,5 +1,5 @@
 import { SynthwaveSequencer, midiToFreq } from './musicSequencer';
-import type { GamePhase, MarketEventType } from './types';
+import type { GamePhase, MarketEventType, PowerupKind } from './types';
 
 const BGM_STORAGE_KEY = 'stock_rocket_bgm_enabled_v1';
 const SFX_STORAGE_KEY = 'stock_rocket_sfx_enabled_v1';
@@ -137,6 +137,10 @@ export class SoundEngine {
 
   public resetMusicMeasure(): void {
     this.sequencer?.resetMeasure();
+  }
+
+  public setMusicTempoModifier(bpmDelta: number, filterScale = 1.0): void {
+    this.sequencer?.setTempoModifier(bpmDelta, filterScale);
   }
 
   public dispose(): void {
@@ -497,6 +501,169 @@ export class SoundEngine {
     gain.connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.06);
+  }
+
+  /**
+   * 💰 股息金幣拾取清脆叮噹音
+   */
+  public playCoinPickup(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const notes = [987.77, 1318.51]; // B5 -> E6 經典金幣雙音
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + idx * 0.045;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.085, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    });
+  }
+
+  /**
+   * 6 種功能道具專屬拾取音效
+   */
+  public playPowerupPickup(kind: PowerupKind): void {
+    if (kind === 'DIVIDEND') {
+      this.playCoinPickup();
+      return;
+    }
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+
+    if (kind === 'TURBO') {
+      // 超音速加速上升掃頻 + 明亮三連音
+      const sweep = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      sweep.type = 'sawtooth';
+      sweep.frequency.setValueAtTime(220, now);
+      sweep.frequency.exponentialRampToValueAtTime(1180, now + 0.28);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2600;
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      sweep.connect(lp);
+      lp.connect(g);
+      g.connect(this.sfxGain);
+      sweep.start(now);
+      sweep.stop(now + 0.32);
+      return;
+    }
+
+    if (kind === 'SLOW_MO') {
+      // 子彈時間緩降掃頻
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(740, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.3);
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.34);
+      return;
+    }
+
+    const chord =
+      kind === 'SHIELD'
+        ? [440, 554.37, 659.25] // A 大三充能護盾
+        : kind === 'QE_EXPAND'
+          ? [392, 493.88, 587.33, 783.99] // 寬鬆展開和弦
+          : [587.33, 740, 880]; // 磁鐵吸引
+
+    chord.forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + idx * 0.05;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.095, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.21);
+    });
+  }
+
+  /**
+   * 🛡️ 護盾免死觸發：能量罩碎裂＋安全反彈保護音
+   */
+  public playShieldBreak(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+
+    // 高頻水晶碎裂
+    [1320, 990, 740].forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + idx * 0.035;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.65, t + 0.14);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.17);
+    });
+
+    // 安全彈回低頻脈衝
+    const bounce = this.ctx.createOscillator();
+    const bGain = this.ctx.createGain();
+    bounce.type = 'triangle';
+    bounce.frequency.setValueAtTime(210, now);
+    bounce.frequency.exponentialRampToValueAtTime(420, now + 0.14);
+    bGain.gain.setValueAtTime(0.15, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    bounce.connect(bGain);
+    bGain.connect(this.sfxGain);
+    bounce.start(now);
+    bounce.stop(now + 0.19);
+  }
+
+  /**
+   * ⚡ 槓桿無敵衝刺撞碎障礙物爽快爆碎音
+   */
+  public playObstacleSmash(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.16);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.19);
+
+    // 爽快加分高音叮
+    const ping = this.ctx.createOscillator();
+    const pGain = this.ctx.createGain();
+    ping.type = 'triangle';
+    ping.frequency.setValueAtTime(1046.5, now + 0.03);
+    pGain.gain.setValueAtTime(0.09, now + 0.03);
+    pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    ping.connect(pGain);
+    pGain.connect(this.sfxGain);
+    ping.start(now + 0.03);
+    ping.stop(now + 0.17);
   }
 
   /**

@@ -1,5 +1,5 @@
 import './style.css';
-import { DIFFICULTY_PRESETS, MARKET_EVENTS } from './game/config';
+import { DIFFICULTY_PRESETS, GAME_CONFIG, MARKET_EVENTS } from './game/config';
 import { GameEngine } from './game/engine';
 import { formatRecordDateTime } from './game/leaderboard';
 import { buildInviteUrl, getInviteRoomCodeFromUrl } from './game/multiplayer';
@@ -48,6 +48,7 @@ const countdownOverlay = getEl<HTMLDivElement>('countdown-overlay');
 const countdownNumber = getEl<HTMLSpanElement>('countdown-number');
 const spectateBanner = getEl<HTMLDivElement>('spectate-banner');
 const spectateTarget = getEl<HTMLElement>('spectate-target');
+const buffBar = getEl<HTMLDivElement>('buff-bar');
 const multiLiveBoard = getEl<HTMLElement>('multi-live-board');
 const multiLiveList = getEl<HTMLDivElement>('multi-live-list');
 
@@ -117,6 +118,49 @@ let clearConfirmPending = false;
 let lobbyModalOpen = false;
 let leaderboardModalOpen = false;
 let lastKnownPhase: HudSnapshot['phase'] = 'menu';
+
+function syncBuffBar(snap: HudSnapshot): void {
+  if (snap.phase !== 'playing' || snap.awaitingLaunch || snap.countdownSec !== null) {
+    buffBar.classList.add('hidden');
+    return;
+  }
+
+  const b = snap.buffs;
+  const pills: string[] = [];
+
+  if (b.hasShield) {
+    pills.push('<div class="buff-pill buff-shield"><span>🛡️ 避險護盾</span><span class="mono">免死x1</span></div>');
+  }
+  if (b.turboSec > 0) {
+    const pct = Math.min(100, Math.round((b.turboSec / GAME_CONFIG.powerups.turboDurationSec) * 100));
+    pills.push(
+      `<div class="buff-pill buff-turbo"><span>⚡ 槓桿x2</span><span class="mono">${b.turboSec.toFixed(1)}s</span><span class="buff-bar-mini"><i style="width:${pct}%"></i></span></div>`
+    );
+  }
+  if (b.qeSec > 0) {
+    const pct = Math.min(100, Math.round((b.qeSec / GAME_CONFIG.powerups.qeDurationSec) * 100));
+    pills.push(
+      `<div class="buff-pill buff-qe"><span>📈 QE +35%</span><span class="mono">${b.qeSec.toFixed(1)}s</span><span class="buff-bar-mini"><i style="width:${pct}%"></i></span></div>`
+    );
+  }
+  if (b.magnetSec > 0) {
+    const pct = Math.min(100, Math.round((b.magnetSec / GAME_CONFIG.powerups.magnetDurationSec) * 100));
+    pills.push(
+      `<div class="buff-pill buff-magnet"><span>🧲 磁鐵</span><span class="mono">${b.magnetSec.toFixed(1)}s</span><span class="buff-bar-mini"><i style="width:${pct}%"></i></span></div>`
+    );
+  }
+  if (b.slowMoSec > 0) {
+    const pct = Math.min(100, Math.round((b.slowMoSec / GAME_CONFIG.powerups.slowMoDurationSec) * 100));
+    pills.push(
+      `<div class="buff-pill buff-slow"><span>🐢 慢動作</span><span class="mono">${b.slowMoSec.toFixed(1)}s</span><span class="buff-bar-mini"><i style="width:${pct}%"></i></span></div>`
+    );
+  }
+
+  buffBar.classList.toggle('hidden', pills.length === 0);
+  if (pills.length > 0) {
+    buffBar.innerHTML = pills.join('');
+  }
+}
 
 function syncAudioButtons(bgmOn: boolean, sfxOn: boolean): void {
   btnBgm.textContent = '🎵';
@@ -280,6 +324,9 @@ function syncHud(snap: HudSnapshot): void {
   if (snap.spectatingName) {
     spectateTarget.textContent = snap.spectatingName;
   }
+
+  // 生效中金融道具 Buff 狀態列
+  syncBuffBar(snap);
 
   // 多人模式右側即時存活排行
   const showLiveMulti = snap.mode === 'multi' && snap.phase === 'playing' && snap.liveStandings.length > 0;

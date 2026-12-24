@@ -260,6 +260,8 @@ export class SynthwaveSequencer {
   private nextNoteTime = 0;
 
   private profile: MusicProfile = getMusicProfile('menu', 'NORMAL', true);
+  private bpmDelta = 0;
+  private filterScale = 1.0;
 
   constructor(ctx: AudioContext, destination: AudioNode) {
     this.ctx = ctx;
@@ -350,14 +352,29 @@ export class SynthwaveSequencer {
     this.currentStep = 0;
   }
 
+  /**
+   * 道具動態變速（例如 ⚡ 槓桿加速 +14 BPM / 🐢 慢動作 -18 BPM）
+   */
+  public setTempoModifier(bpmDelta: number, filterScale = 1.0): void {
+    if (this.bpmDelta === bpmDelta && this.filterScale === filterScale) return;
+    this.bpmDelta = bpmDelta;
+    this.filterScale = filterScale;
+    this.applyProfileEnvelope();
+  }
+
   private applyProfileEnvelope(): void {
     const now = this.ctx.currentTime;
+    const freq = Math.max(320, Math.min(18000, this.profile.filterFreq * this.filterScale));
     this.bgmFilter.frequency.cancelScheduledValues(now);
-    this.bgmFilter.frequency.setTargetAtTime(this.profile.filterFreq, now, 0.16);
+    this.bgmFilter.frequency.setTargetAtTime(freq, now, 0.14);
 
     this.bgmGain.gain.cancelScheduledValues(now);
     const gainTarget = this.enabled ? this.profile.targetGain : 0.0001;
     this.bgmGain.gain.setTargetAtTime(gainTarget, now, 0.14);
+  }
+
+  private getEffectiveBpm(): number {
+    return Math.max(78, Math.min(156, this.profile.bpm + this.bpmDelta));
   }
 
   private scheduleAhead(): void {
@@ -371,7 +388,7 @@ export class SynthwaveSequencer {
 
     while (this.nextNoteTime < this.ctx.currentTime + lookAheadSec) {
       this.scheduleStep(this.currentStep, this.nextNoteTime);
-      const sixteenthDur = 60 / this.profile.bpm / 4;
+      const sixteenthDur = 60 / this.getEffectiveBpm() / 4;
       this.nextNoteTime += sixteenthDur;
       this.currentStep = (this.currentStep + 1) % 64;
     }
@@ -381,7 +398,7 @@ export class SynthwaveSequencer {
     const p = this.profile;
     const barIdx = Math.floor(step / 16) % 4;
     const stepInBar = step % 16;
-    const sixteenthDur = 60 / p.bpm / 4;
+    const sixteenthDur = 60 / this.getEffectiveBpm() / 4;
 
     const progression = p.useCrashHarmony ? CRASH_PROGRESSION : HERO_PROGRESSION;
     const bar = progression[barIdx];

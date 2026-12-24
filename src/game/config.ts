@@ -54,6 +54,30 @@ export const GAME_CONFIG = {
   // 失敗後重來防誤觸冷卻時間 (ms)
   restartLockoutMs: 360,
 
+  // 六大金融主題小道具參數
+  powerups: {
+    safeStartX: 560, // 開局約 2 秒就出現第一批道具讓玩家體驗
+    minGapPx: 360,
+    maxGapPx: 540,
+    pickupBonusRadius: 8, // 友善大拾取半徑
+    shieldInvincibleSec: 1.25, // 破盾免死後的閃爍保護時間
+    shieldDuplicateBonus: 150, // 已有護盾重複拾取轉發分數
+    turboDurationSec: 3.5,
+    turboSpeedScale: 1.55,
+    turboScoreMult: 2.0,
+    turboEndGraceSec: 0.65, // 加速結束後附贈緩衝無敵，絕不暴斃
+    turboSmashBonus: 100, // 衝刺撞碎障礙額外獎分
+    dividendBasePoints: 80,
+    qeDurationSec: 6.0,
+    qeWidthScale: 1.35, // 通道擴寬 +35%
+    magnetDurationSec: 7.0,
+    magnetRadiusPx: 270,
+    magnetPullSpeed: 640,
+    slowMoDurationSec: 5.0,
+    slowMoSpeedScale: 0.7,
+    slowMoDuringTurboBonus: 120,
+  },
+
   // 視覺配色（暗黑金融霓虹，上漲綠、下跌紅）
   colors: {
     bgTop: '#040710',

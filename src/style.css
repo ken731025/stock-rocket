@@ -725,6 +725,80 @@ button {
   color: #fde68a;
 }
 
+/* ==================== 生效中金融道具 Buff 狀態列 ==================== */
+.buff-bar {
+  position: fixed;
+  top: max(76px, calc(66px + env(safe-area-inset-top)));
+  left: max(18px, env(safe-area-inset-left));
+  z-index: 11;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.buff-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(8, 13, 25, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 12px;
+  font-weight: 800;
+  color: #f8fafc;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.buff-pill.buff-shield {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+}
+
+.buff-pill.buff-turbo {
+  border-color: rgba(192, 132, 252, 0.72);
+  box-shadow: 0 0 16px rgba(192, 132, 252, 0.35);
+  color: #fde047;
+}
+
+.buff-pill.buff-qe {
+  border-color: rgba(0, 255, 136, 0.65);
+  box-shadow: 0 0 14px rgba(0, 255, 136, 0.25);
+  color: #6ee7b7;
+}
+
+.buff-pill.buff-magnet {
+  border-color: rgba(244, 114, 182, 0.65);
+  box-shadow: 0 0 14px rgba(244, 114, 182, 0.25);
+  color: #f9a8d4;
+}
+
+.buff-pill.buff-slow {
+  border-color: rgba(45, 212, 191, 0.65);
+  box-shadow: 0 0 14px rgba(45, 212, 191, 0.25);
+  color: #5eead4;
+}
+
+.buff-bar-mini {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.24);
+  overflow: hidden;
+}
+
+.buff-bar-mini > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: currentColor;
+}
+
 /* ==================== 多人即時排行、倒數與觀戰 ==================== */
 .multi-live-board {
   position: fixed;
@@ -1586,6 +1660,17 @@ button {
     top: 106px;
     width: 152px;
     padding: 6px 8px;
+  }
+
+  .buff-bar {
+    top: max(106px, calc(98px + env(safe-area-inset-top)));
+    left: max(10px, env(safe-area-inset-left));
+    gap: 5px;
+  }
+
+  .buff-pill {
+    padding: 4px 8px;
+    font-size: 11px;
   }
 }
 

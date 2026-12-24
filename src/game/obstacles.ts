@@ -69,6 +69,16 @@ export class ObstacleGenerator {
     return this.obstacles;
   }
 
+  /**
+   * 護盾免死或槓桿無敵衝刺撞碎指定障礙物時將其移除
+   */
+  public removeObstacleById(id: number): boolean {
+    const idx = this.obstacles.findIndex((o) => o.id === id);
+    if (idx === -1) return false;
+    this.obstacles.splice(idx, 1);
+    return true;
+  }
+
   public ensureGeneratedAhead(
     targetMaxX: number,
     market: StockMarketGenerator,

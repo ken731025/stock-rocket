@@ -1,6 +1,13 @@
 import { GAME_CONFIG } from './config';
 import { getGateRect, getMineCurrentY } from './obstacles';
-import type { CollisionResult, HitCause, Obstacle, PlayerState, TrackSample } from './types';
+import type {
+  CollisionResult,
+  HitCause,
+  Obstacle,
+  PlayerState,
+  PowerupItem,
+  TrackSample,
+} from './types';
 
 export function createInitialPlayer(): PlayerState {
   return {
@@ -78,16 +85,21 @@ export function stepPlayerPhysics(
 
 /**
  * 檢查角色是否碰觸股票布林通道上緣或下緣，並計算近邊危險度與精準跟單狀態
+ * @param corridorScale 量化寬鬆 QE 啟動時 > 1.0（預設 1.0）
  */
 export function evaluateTrackCollision(
   player: PlayerState,
-  sample: TrackSample
+  sample: TrackSample,
+  corridorScale = 1.0
 ): CollisionResult {
-  const usableHalf = Math.max(1, sample.halfWidth - player.hitboxRadius);
+  const effectiveHalfWidth = sample.halfWidth * corridorScale;
+  const upperY = sample.centerY - effectiveHalfWidth;
+  const lowerY = sample.centerY + effectiveHalfWidth;
+  const usableHalf = Math.max(1, effectiveHalfWidth - player.hitboxRadius);
   const offset = player.y - sample.centerY;
   const normalizedOffset = offset / usableHalf;
 
-  if (player.y - player.hitboxRadius <= sample.upperY) {
+  if (player.y - player.hitboxRadius <= upperY) {
     return {
       collided: true,
       hitCause: 'top',
@@ -98,7 +110,7 @@ export function evaluateTrackCollision(
     };
   }
 
-  if (player.y + player.hitboxRadius >= sample.lowerY) {
+  if (player.y + player.hitboxRadius >= lowerY) {
     return {
       collided: true,
       hitCause: 'bottom',
@@ -115,7 +127,7 @@ export function evaluateTrackCollision(
     normalizedOffset > 0.55 ? Math.min(1, (normalizedOffset - 0.55) / 0.45) : 0;
 
   const inAlphaZone =
-    Math.abs(offset) <= sample.halfWidth * GAME_CONFIG.alphaZoneThreshold;
+    Math.abs(offset) <= effectiveHalfWidth * GAME_CONFIG.alphaZoneThreshold;
 
   return {
     collided: false,
@@ -128,30 +140,27 @@ export function evaluateTrackCollision(
 }
 
 /**
- * 檢查角色是否撞擊華爾街極限障礙物（熔斷雷射閘 / 空頭黑天鵝地雷）
+ * 找出與角色碰撞的華爾街極限障礙物（供護盾／加速撞碎使用）
  */
-export function evaluateObstacleCollision(
+export function findCollidingObstacle(
   player: PlayerState,
   obstacles: readonly Obstacle[],
   elapsedSec: number
-): HitCause {
-  // 採用稍微友善的碰撞半徑，避免極輕微擦邊造成挫敗感
+): { cause: 'obstacle_gate' | 'obstacle_mine'; obstacle: Obstacle } | null {
   const pr = Math.max(8, player.hitboxRadius - 1.5);
 
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i];
-    // 快速 X 軸篩檢跳過遠處障礙物
     if (Math.abs(obs.x - player.x) > 48) continue;
 
     if (obs.kind === 'CIRCUIT_BREAKER') {
       const rect = getGateRect(obs);
-      // 圓心到軸對齊矩形的最近點距離檢測
       const closestX = Math.max(rect.left, Math.min(player.x, rect.right));
       const closestY = Math.max(rect.top, Math.min(player.y, rect.bottom));
       const dx = player.x - closestX;
       const dy = player.y - closestY;
       if (dx * dx + dy * dy <= pr * pr) {
-        return 'obstacle_gate';
+        return { cause: 'obstacle_gate', obstacle: obs };
       }
     } else if (obs.kind === 'BEAR_MINE') {
       const mineY = getMineCurrentY(obs, elapsedSec);
@@ -159,12 +168,49 @@ export function evaluateObstacleCollision(
       const dy = player.y - mineY;
       const minDist = pr + obs.hitboxRadius;
       if (dx * dx + dy * dy <= minDist * minDist) {
-        return 'obstacle_mine';
+        return { cause: 'obstacle_mine', obstacle: obs };
       }
     }
   }
 
   return null;
+}
+
+/**
+ * 檢查角色是否撞擊華爾街極限障礙物（熔斷雷射閘 / 空頭黑天鵝地雷）
+ */
+export function evaluateObstacleCollision(
+  player: PlayerState,
+  obstacles: readonly Obstacle[],
+  elapsedSec: number
+): HitCause {
+  const hit = findCollidingObstacle(player, obstacles, elapsedSec);
+  return hit ? hit.cause : null;
+}
+
+/**
+ * 檢測並拾取與玩家接觸的小道具與股息金幣（採用友善大拾取半徑）
+ */
+export function collectTouchingPowerups(
+  player: PlayerState,
+  items: PowerupItem[]
+): PowerupItem[] {
+  const collected: PowerupItem[] = [];
+  const bonusR = GAME_CONFIG.powerups.pickupBonusRadius;
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.collected) continue;
+    const dx = player.x - item.x;
+    const dy = player.y - item.y;
+    const pickR = player.hitboxRadius + item.radius + bonusR;
+    if (dx * dx + dy * dy <= pickR * pickR) {
+      item.collected = true;
+      collected.push(item);
+    }
+  }
+
+  return collected;
 }
 
 /**

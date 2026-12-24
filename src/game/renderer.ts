@@ -1,10 +1,14 @@
 import { GAME_CONFIG } from './config';
 import { getGateRect, getMineCurrentY } from './obstacles';
 import type { Particle } from './particles';
+import { POWERUP_META } from './powerups';
 import type {
+  ActiveBuffs,
+  FloatingText,
   GameMode,
   Obstacle,
   PlayerState,
+  PowerupItem,
   RemotePlayerState,
   TrackPoint,
   TrackSample,
@@ -19,11 +23,15 @@ export interface RenderContextState {
   localPlayerColor: string;
   selfSpotlightAlpha: number;
   isCountdown: boolean;
+  corridorScale: number;
+  buffs: ActiveBuffs;
   cameraX: number;
   cameraY: number;
   playerScreenX: number;
   points: readonly TrackPoint[];
   obstacles: readonly Obstacle[];
+  powerups: readonly PowerupItem[];
+  floatingTexts: readonly FloatingText[];
   remotePlayers: readonly RemotePlayerState[];
   player: PlayerState;
   currentSample: TrackSample;
@@ -101,6 +109,11 @@ export class GameRenderer {
       this.drawObstacles(state, worldToScreenX, worldToScreenY);
     }
 
+    // 3.8 六大金融主題小道具與股息金幣
+    if (state.powerups.length > 0) {
+      this.drawPowerups(state, worldToScreenX, worldToScreenY);
+    }
+
     // 4. 多人遠端朋友火箭、本地飛行尾跡、粒子特效與本地角色
     if (state.remotePlayers.length > 0) {
       this.drawRemotePlayers(state, worldToScreenX, worldToScreenY);
@@ -111,6 +124,14 @@ export class GameRenderer {
     if (!state.isDead) {
       this.drawRocketPilot(state, worldToScreenX, worldToScreenY);
     }
+
+    // 4.5 吃到道具／免死觸發時的上升發光飄字
+    if (state.floatingTexts.length > 0) {
+      this.drawFloatingTexts(state.floatingTexts, worldToScreenX, worldToScreenY);
+    }
+
+    // 4.8 全螢幕速度線（⚡ 槓桿衝刺）或子彈時間淡冰藍框（🐢 慢動作）
+    this.drawBuffScreenEffects(state);
 
     // 5. 價格軸現價浮動標籤（最上層避免被遮罩蓋住）
     this.drawLivePriceTag(state, worldToScreenY);
@@ -218,18 +239,20 @@ export class GameRenderer {
     toSY: (wy: number) => number
   ): void {
     const { ctx } = this;
-    const { width, height } = state;
+    const { width, height, corridorScale } = state;
 
-    // A. 通道內部分段光帶填充（上漲淡綠、下跌淡紅）
+    // A. 通道內部分段光帶填充（上漲淡綠、下跌淡紅；套用 QE 擴張係數）
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
       const b = pts[i + 1];
       const ax = toSX(a.x);
       const bx = toSX(b.x);
-      const aTop = toSY(a.y - a.halfWidth);
-      const aBot = toSY(a.y + a.halfWidth);
-      const bTop = toSY(b.y - b.halfWidth);
-      const bBot = toSY(b.y + b.halfWidth);
+      const aHalf = a.halfWidth * corridorScale;
+      const bHalf = b.halfWidth * corridorScale;
+      const aTop = toSY(a.y - aHalf);
+      const aBot = toSY(a.y + aHalf);
+      const bTop = toSY(b.y - bHalf);
+      const bBot = toSY(b.y + bHalf);
 
       ctx.beginPath();
       ctx.moveTo(ax, aTop);
@@ -254,7 +277,7 @@ export class GameRenderer {
     ctx.beginPath();
     pts.forEach((p, idx) => {
       const sx = toSX(p.x);
-      const sy = toSY(p.y - p.halfWidth * alphaRatio);
+      const sy = toSY(p.y - p.halfWidth * corridorScale * alphaRatio);
       if (idx === 0) ctx.moveTo(sx, sy);
       else ctx.lineTo(sx, sy);
     });
@@ -263,7 +286,7 @@ export class GameRenderer {
     ctx.beginPath();
     pts.forEach((p, idx) => {
       const sx = toSX(p.x);
-      const sy = toSY(p.y + p.halfWidth * alphaRatio);
+      const sy = toSY(p.y + p.halfWidth * corridorScale * alphaRatio);
       if (idx === 0) ctx.moveTo(sx, sy);
       else ctx.lineTo(sx, sy);
     });
@@ -280,7 +303,7 @@ export class GameRenderer {
     ctx.moveTo(firstX, -30);
     ctx.lineTo(lastX, -30);
     for (let i = pts.length - 1; i >= 0; i--) {
-      ctx.lineTo(toSX(pts[i].x), toSY(pts[i].y - pts[i].halfWidth));
+      ctx.lineTo(toSX(pts[i].x), toSY(pts[i].y - pts[i].halfWidth * corridorScale));
     }
     ctx.closePath();
     ctx.fillStyle = GAME_CONFIG.colors.dangerMask;
@@ -295,7 +318,7 @@ export class GameRenderer {
     ctx.moveTo(firstX, height + 30);
     ctx.lineTo(lastX, height + 30);
     for (let i = pts.length - 1; i >= 0; i--) {
-      ctx.lineTo(toSX(pts[i].x), toSY(pts[i].y + pts[i].halfWidth));
+      ctx.lineTo(toSX(pts[i].x), toSY(pts[i].y + pts[i].halfWidth * corridorScale));
     }
     ctx.closePath();
     ctx.fillStyle = GAME_CONFIG.colors.dangerMask;
@@ -306,22 +329,38 @@ export class GameRenderer {
     }
     ctx.restore();
 
-    // D. 發光的布林通道上下邊界線（碰到即失敗的邊緣）
-    this.drawCorridorBoundaryEdge(pts, toSX, toSY, 'top', state.player.dangerTop, state.timeSec);
+    // D. 發光的布林通道上下邊界線（QE 生效時散發翡翠光輝，結束前 1.2s 微閃提醒）
+    const qeActive = state.buffs.qeSec > 0;
+    const qeEndingFlash = qeActive && state.buffs.qeSec < 1.2 && Math.sin(state.timeSec * 22) > 0;
+    this.drawCorridorBoundaryEdge(
+      pts,
+      toSX,
+      toSY,
+      'top',
+      state.player.dangerTop,
+      state.timeSec,
+      corridorScale,
+      qeActive,
+      qeEndingFlash
+    );
     this.drawCorridorBoundaryEdge(
       pts,
       toSX,
       toSY,
       'bottom',
       state.player.dangerBottom,
-      state.timeSec
+      state.timeSec,
+      corridorScale,
+      qeActive,
+      qeEndingFlash
     );
 
     // E. 當角色過於貼近上緣或下緣時，在該側局部綻放強烈警示紅光
+    const effectiveHalf = state.currentSample.halfWidth * corridorScale;
     if (state.player.dangerTop > 0.05) {
       this.drawProximityAlertGlow(
         state.playerScreenX,
-        toSY(state.currentSample.upperY),
+        toSY(state.currentSample.centerY - effectiveHalf),
         state.player.dangerTop,
         state.timeSec
       );
@@ -329,7 +368,7 @@ export class GameRenderer {
     if (state.player.dangerBottom > 0.05) {
       this.drawProximityAlertGlow(
         state.playerScreenX,
-        toSY(state.currentSample.lowerY),
+        toSY(state.currentSample.centerY + effectiveHalf),
         state.player.dangerBottom,
         state.timeSec
       );
@@ -342,7 +381,10 @@ export class GameRenderer {
     toSY: (wy: number) => number,
     side: 'top' | 'bottom',
     dangerLevel: number,
-    timeSec: number
+    timeSec: number,
+    corridorScale: number,
+    qeActive: boolean,
+    qeEndingFlash: boolean
   ): void {
     const { ctx } = this;
     const sign = side === 'top' ? -1 : 1;
@@ -357,30 +399,38 @@ export class GameRenderer {
       const a = pts[i];
       const b = pts[i + 1];
       const ax = toSX(a.x);
-      const ay = toSY(a.y + sign * a.halfWidth);
+      const ay = toSY(a.y + sign * a.halfWidth * corridorScale);
       const bx = toSX(b.x);
-      const by = toSY(b.y + sign * b.halfWidth);
+      const by = toSY(b.y + sign * b.halfWidth * corridorScale);
 
       const isUp = b.trend === 'up';
       const glowColor =
         alertMix > 0.25
           ? `rgba(255, 60, 80, ${0.42 + alertMix * 0.45})`
-          : isUp
-            ? 'rgba(0, 255, 136, 0.28)'
-            : 'rgba(255, 51, 102, 0.32)';
+          : qeEndingFlash
+            ? 'rgba(251, 191, 36, 0.5)'
+            : qeActive
+              ? 'rgba(0, 255, 168, 0.42)'
+              : isUp
+                ? 'rgba(0, 255, 136, 0.28)'
+                : 'rgba(255, 51, 102, 0.32)';
       const coreColor =
         alertMix > 0.35
           ? '#ff5277'
-          : isUp
-            ? 'rgba(74, 255, 178, 0.9)'
-            : 'rgba(255, 92, 132, 0.92)';
+          : qeEndingFlash
+            ? '#fde047'
+            : qeActive
+              ? '#4dffb8'
+              : isUp
+                ? 'rgba(74, 255, 178, 0.9)'
+                : 'rgba(255, 92, 132, 0.92)';
 
       // 外光暈層
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.lineTo(bx, by);
       ctx.strokeStyle = glowColor;
-      ctx.lineWidth = 8 + alertMix * 5;
+      ctx.lineWidth = 8 + alertMix * 5 + (qeActive ? 2 : 0);
       ctx.stroke();
 
       // 高亮核心邊線
@@ -652,6 +702,193 @@ export class GameRenderer {
   }
 
   /**
+   * 繪製六大金融主題小道具與股息金幣
+   */
+  private drawPowerups(
+    state: RenderContextState,
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    const { width, timeSec, powerups } = state;
+
+    for (let i = 0; i < powerups.length; i++) {
+      const item = powerups[i];
+      if (item.collected) continue;
+
+      const sx = toSX(item.x);
+      if (sx < -45 || sx > width + 45) continue;
+
+      const bob = Math.sin(timeSec * 4.2 + item.bobPhase) * 4.5;
+      const sy = toSY(item.y) + bob;
+      const meta = POWERUP_META[item.kind];
+
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      if (item.kind === 'DIVIDEND') {
+        // 閃耀立體股息金幣
+        const spinX = 0.72 + 0.28 * Math.abs(Math.cos(timeSec * 3.8 + item.bobPhase));
+        const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, item.radius * 1.9);
+        aura.addColorStop(0, 'rgba(251, 191, 36, 0.45)');
+        aura.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, item.radius * 1.9, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.scale(spinX, 1);
+        const coinGrad = ctx.createRadialGradient(-3, -4, 1, 0, 0, item.radius);
+        coinGrad.addColorStop(0, '#fef08a');
+        coinGrad.addColorStop(0.55, '#fbbf24');
+        coinGrad.addColorStop(1, '#d97706');
+        ctx.fillStyle = coinGrad;
+        ctx.strokeStyle = '#fffbeb';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, item.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#451a03';
+        ctx.font = '900 13px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('$', 0, 0.8);
+        ctx.restore();
+      } else {
+        // 功能型發光霓虹道具膠囊（帶旋轉光圈與底部名稱小標）
+        const aura = ctx.createRadialGradient(0, 0, 3, 0, 0, item.radius * 2.1);
+        aura.addColorStop(0, meta.glow);
+        aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, item.radius * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 旋轉虛線能量外環
+        ctx.save();
+        ctx.rotate(timeSec * 2.2 + item.bobPhase);
+        ctx.strokeStyle = meta.color;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.arc(0, 0, item.radius + 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // 深色玻璃球核 + 霓虹主色框
+        ctx.fillStyle = 'rgba(8, 15, 32, 0.9)';
+        ctx.strokeStyle = meta.color;
+        ctx.lineWidth = 2.2;
+        ctx.shadowColor = meta.color;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(0, 0, item.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 中央圖示
+        ctx.shadowBlur = 0;
+        ctx.font = '700 15px "Noto Sans TC", "Segoe UI Emoji", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(meta.icon, 0, 0.5);
+
+        // 底部迷你識別字樣（護盾 / 槓桿x2 / QE寬通道 / 磁鐵 / 慢動作）
+        ctx.font = '800 9.5px "Noto Sans TC", sans-serif';
+        ctx.fillStyle = meta.color;
+        ctx.strokeStyle = 'rgba(4, 7, 16, 0.9)';
+        ctx.lineWidth = 2.6;
+        ctx.strokeText(meta.shortLabel, 0, item.radius + 12);
+        ctx.fillText(meta.shortLabel, 0, item.radius + 12);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  /**
+   * 繪製吃到道具／護盾免死時的發光上升飄字
+   */
+  private drawFloatingTexts(
+    texts: readonly FloatingText[],
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let i = 0; i < texts.length; i++) {
+      const ft = texts[i];
+      const alpha = Math.max(0, Math.min(1, ft.life / ft.maxLife));
+      const sx = toSX(ft.x);
+      const sy = toSY(ft.y);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = `900 ${Math.round(14 * ft.scale)}px "Noto Sans TC", "JetBrains Mono", sans-serif`;
+      ctx.strokeStyle = 'rgba(4, 7, 16, 0.92)';
+      ctx.lineWidth = 4;
+      ctx.strokeText(ft.text, sx, sy);
+
+      ctx.fillStyle = ft.color;
+      ctx.shadowColor = ft.color;
+      ctx.shadowBlur = 10;
+      ctx.fillText(ft.text, sx, sy);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * 全螢幕 Buff 氛圍層：⚡ 槓桿衝刺紫金速度線 / 🐢 慢動作子彈時間冰藍微光
+   */
+  private drawBuffScreenEffects(state: RenderContextState): void {
+    const { ctx } = this;
+    const { width, height, timeSec, buffs } = state;
+
+    if (buffs.turboSec > 0) {
+      ctx.save();
+      const lineCount = 14;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < lineCount; i++) {
+        const y = ((i * 97 + Math.floor(timeSec * 30) * 19) % height);
+        const speedOffset = ((timeSec * 1500 + i * 211) % (width + 260)) - 130;
+        const x = width - speedOffset;
+        const len = 70 + (i % 4) * 35;
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(253, 224, 71, 0.22)' : 'rgba(192, 132, 252, 0.24)';
+        ctx.lineWidth = 1.6 + (i % 3) * 0.7;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + len, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (buffs.slowMoSec > 0) {
+      ctx.save();
+      const grad = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.5,
+        Math.min(width, height) * 0.3,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72
+      );
+      grad.addColorStop(0, 'rgba(45, 212, 191, 0)');
+      grad.addColorStop(1, 'rgba(45, 212, 191, 0.16)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+  }
+
+  /**
    * 繪製多人連線遠端朋友的半透明幽靈火箭與精簡頭頂暱稱標籤
    * - 倒數期間透明度降至 0.38、平時 0.54，避免搶走本地角色焦點
    * - 當朋友飛到距離自己 < 54px 時自動再平滑淡化至 0.22，絕不遮擋本體
@@ -849,7 +1086,7 @@ export class GameRenderer {
   }
 
   /**
-   * 繪製揹著雙噴口火箭的霓虹飛行員角色
+   * 繪製揹著雙噴口火箭的霓虹飛行員角色（含護盾罩、磁鐵波環、加速尾焰與閃爍無敵保護）
    */
   private drawRocketPilot(
     state: RenderContextState,
@@ -857,12 +1094,30 @@ export class GameRenderer {
     toSY: (wy: number) => number
   ): void {
     const { ctx } = this;
-    const { player, timeSec, currentSample } = state;
+    const { player, timeSec, currentSample, buffs } = state;
     const sx = toSX(player.x);
     const sy = toSY(player.y);
 
+    // 🧲 籌碼磁鐵向內收縮電磁波環
+    if (buffs.magnetSec > 0) {
+      ctx.save();
+      const phase = (timeSec * 1.8) % 1;
+      const r = 68 * (1 - phase) + 16;
+      ctx.strokeStyle = `rgba(244, 114, 182, ${(1 - Math.abs(phase - 0.5) * 2) * 0.55})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.translate(sx, sy);
+
+    // 破盾或加速結束後的無敵保護閃爍效果
+    if (buffs.invincibleSec > 0 && buffs.turboSec <= 0) {
+      ctx.globalAlpha = Math.sin(timeSec * 42) > 0 ? 1 : 0.42;
+    }
 
     // 精準跟單黃金光環
     if (player.inAlphaZone) {
@@ -878,10 +1133,50 @@ export class GameRenderer {
       ctx.restore();
     }
 
+    // ⚡ 槓桿無敵衝刺紫金護體光環
+    if (buffs.turboSec > 0) {
+      ctx.save();
+      const aura = ctx.createRadialGradient(0, 0, 8, 0, 0, 38);
+      aura.addColorStop(0, 'rgba(253, 224, 71, 0.35)');
+      aura.addColorStop(0.65, 'rgba(192, 132, 252, 0.25)');
+      aura.addColorStop(1, 'rgba(192, 132, 252, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, 0, 38, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#fde047';
+      ctx.shadowColor = '#c084fc';
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 27 + Math.sin(timeSec * 24) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.rotate(player.angle);
 
-    // 1. 火箭噴射尾焰（按住空白鍵時噴出動態高溫火焰；未按時微弱待機藍火）
-    if (player.thrusting) {
+    // 1. 火箭噴射尾焰（⚡ 槓桿衝刺時變為超長紫金超音速火舌）
+    if (buffs.turboSec > 0) {
+      const turboLen = 36 + Math.sin(timeSec * 65) * 9;
+      const tGrad = ctx.createLinearGradient(-15, 7, -15 - turboLen, 7);
+      tGrad.addColorStop(0, '#ffffff');
+      tGrad.addColorStop(0.35, '#fde047');
+      tGrad.addColorStop(0.7, '#c084fc');
+      tGrad.addColorStop(1, 'rgba(192, 132, 252, 0)');
+      ctx.save();
+      ctx.fillStyle = tGrad;
+      ctx.shadowColor = '#c084fc';
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.moveTo(-19, 1);
+      ctx.lineTo(-19, 14);
+      ctx.lineTo(-19 - turboLen, 7.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else if (player.thrusting) {
       const flameLen = 22 + Math.sin(timeSec * 55) * 7 + Math.random() * 6;
       const flameGrad = ctx.createLinearGradient(-15, 7, -15 - flameLen * 0.7, 7 + flameLen);
       flameGrad.addColorStop(0, '#ffffff');
@@ -1007,6 +1302,32 @@ export class GameRenderer {
     ctx.fill();
 
     ctx.restore();
+
+    // 🛡️ 避險護盾（免死一次）：電光青六邊形能量保護罩
+    if (buffs.hasShield) {
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(timeSec * 0.9);
+      const r = 27 + Math.sin(timeSec * 6) * 1.5;
+
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let s = 0; s < 6; s++) {
+        const a = (Math.PI / 3) * s;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 起飛等待中的柔和脈衝光圈提示（單人模式）
     if (state.awaitingLaunch && state.mode === 'solo') {

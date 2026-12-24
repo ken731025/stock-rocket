@@ -6,23 +6,28 @@ import { MultiplayerManager, type PlayerNetState } from './multiplayer';
 import { ObstacleGenerator } from './obstacles';
 import { ParticleSystem } from './particles';
 import {
+  collectTouchingPowerups,
   createInitialPlayer,
-  evaluateObstacleCollision,
   evaluateTrackCollision,
+  findCollidingObstacle,
   getMultiplayerSpawnOffsetY,
   stepPlayerPhysics,
   updateAlphaCombo,
 } from './physics';
+import { POWERUP_META, PowerupGenerator, applyMagnetPull, createInitialBuffs } from './powerups';
 import { generateRandomSeed } from './prng';
 import { GameRenderer } from './renderer';
 import type {
+  ActiveBuffs,
   DifficultyId,
+  FloatingText,
   GameMode,
   GamePhase,
   HitCause,
   HudSnapshot,
   MarketEventType,
   PlayerState,
+  PowerupItem,
   RemotePlayerState,
   RoomMember,
   RoomSnapshot,
@@ -40,10 +45,15 @@ export class GameEngine {
   private renderer: GameRenderer;
   private market: StockMarketGenerator;
   private obstacles: ObstacleGenerator;
+  private powerups: PowerupGenerator;
   private particles: ParticleSystem;
   private sound: SoundEngine;
   private leaderboard: LeaderboardStore;
   private multiplayer: MultiplayerManager;
+
+  private buffs: ActiveBuffs = createInitialBuffs();
+  private corridorScale = 1.0;
+  private floatingTexts: FloatingText[] = [];
 
   private phase: GamePhase = 'menu';
   private mode: GameMode = 'solo';
@@ -102,6 +112,7 @@ export class GameEngine {
     this.renderer = new GameRenderer(canvas);
     this.market = new StockMarketGenerator({ difficulty: this.difficulty });
     this.obstacles = new ObstacleGenerator();
+    this.powerups = new PowerupGenerator();
     this.particles = new ParticleSystem();
     this.sound = new SoundEngine();
     this.leaderboard = new LeaderboardStore();
@@ -298,6 +309,12 @@ export class GameEngine {
     this.market.reset(difficulty, seed);
     this.obstacles.reset(difficulty, seed);
     this.obstacles.ensureGeneratedAhead(2200, this.market, 0);
+    this.powerups.reset(seed);
+    this.powerups.ensureGeneratedAhead(2200, this.market, this.obstacles.getObstacles());
+    this.buffs = createInitialBuffs();
+    this.corridorScale = 1.0;
+    this.floatingTexts = [];
+    this.sound.setMusicTempoModifier(0, 1.0);
     this.particles.clear();
     this.player = createInitialPlayer();
 
@@ -410,6 +427,12 @@ export class GameEngine {
     this.market.reset(this.difficulty, demoSeed);
     this.obstacles.reset(this.difficulty, demoSeed);
     this.obstacles.ensureGeneratedAhead(2200, this.market, 0);
+    this.powerups.reset(demoSeed);
+    this.powerups.ensureGeneratedAhead(2200, this.market, this.obstacles.getObstacles());
+    this.buffs = createInitialBuffs();
+    this.corridorScale = 1.0;
+    this.floatingTexts = [];
+    this.sound.setMusicTempoModifier(0, 1.0);
     this.particles.clear();
     this.player = createInitialPlayer();
     const s = this.market.sampleAt(0);
@@ -689,6 +712,12 @@ export class GameEngine {
       this.market.pruneBehind(this.cameraX - this.width);
       this.obstacles.ensureGeneratedAhead(this.cameraX + this.width + 600, this.market, 0);
       this.obstacles.pruneBehind(this.cameraX - this.width);
+      this.powerups.ensureGeneratedAhead(
+        this.cameraX + this.width + 600,
+        this.market,
+        this.obstacles.getObstacles()
+      );
+      this.powerups.pruneBehind(this.cameraX - this.width);
 
       const sample = this.market.sampleAt(this.cameraX);
       this.player.x = this.cameraX;
@@ -711,6 +740,7 @@ export class GameEngine {
 
     if (this.phase === 'gameover') {
       this.particles.update(dt);
+      this.updateFloatingTexts(dt);
       return;
     }
 
@@ -782,27 +812,59 @@ export class GameEngine {
       return;
     }
 
-    // 本地玩家正式飛行物理更新
-    const scrollSpeed = this.getCurrentScrollSpeed();
+    // 本地玩家正式飛行物理更新（套用 ⚡ 槓桿加速 / 🐢 慢動作看盤速度倍率）
+    this.stepBuffTimers(dt);
+    this.updateFloatingTexts(dt);
+
+    const baseScrollSpeed = this.getCurrentScrollSpeed();
+    const speedFactor =
+      this.buffs.turboSec > 0
+        ? GAME_CONFIG.powerups.turboSpeedScale
+        : this.buffs.slowMoSec > 0
+          ? GAME_CONFIG.powerups.slowMoSpeedScale
+          : 1.0;
+    const scrollSpeed = baseScrollSpeed * speedFactor;
     const isThrusting = this.keyThrustHeld || this.pointerThrustHeld;
 
     this.elapsedSec += dt;
     stepPlayerPhysics(this.player, isThrusting, scrollSpeed, dt);
 
-    // 往右預先生成股票通道與華爾街障礙物
+    // 平滑更新 📈 量化寬鬆 QE 通道擴寬倍率
+    const targetScale = this.buffs.qeSec > 0 ? GAME_CONFIG.powerups.qeWidthScale : 1.0;
+    this.corridorScale += (targetScale - this.corridorScale) * Math.min(1, dt * 5.5);
+
+    // 往右預先生成股票通道、華爾街障礙物與六大金融小道具
     this.market.ensureGeneratedAhead(
-      this.player.x + this.width + 720,
-      scrollSpeed,
+      this.player.x + this.width + 780,
+      baseScrollSpeed,
       this.elapsedSec
     );
     this.market.pruneBehind(this.player.x - this.width);
 
     this.obstacles.ensureGeneratedAhead(
-      this.player.x + this.width + 720,
+      this.player.x + this.width + 780,
       this.market,
       this.elapsedSec
     );
     this.obstacles.pruneBehind(this.player.x - this.width);
+
+    this.powerups.ensureGeneratedAhead(
+      this.player.x + this.width + 780,
+      this.market,
+      this.obstacles.getObstacles()
+    );
+    this.powerups.pruneBehind(this.player.x - this.width);
+
+    // 🧲 籌碼磁鐵吸附附近金幣與道具
+    if (this.buffs.magnetSec > 0) {
+      applyMagnetPull(this.powerups.getItems(), this.player.x, this.player.y, dt);
+    }
+
+    // 拾取接觸到的金融小道具與股息金幣
+    const picked = collectTouchingPowerups(this.player, this.powerups.getItems());
+    for (const item of picked) {
+      this.applyPickedPowerup(item);
+    }
 
     const sample = this.market.sampleAt(this.player.x);
     this.peakPrice = Math.max(this.peakPrice, sample.price);
@@ -814,31 +876,69 @@ export class GameEngine {
       this.sound.syncMusicState('playing', sample.eventType, false);
     }
 
-    // 通道上下邊緣碰撞檢測
-    const collision = evaluateTrackCollision(this.player, sample);
+    // 通道上下邊緣碰撞檢測（支援 QE 擴寬、⚡ 無敵衝刺防撞與 🛡️ 護盾免死一次！）
+    const collision = evaluateTrackCollision(this.player, sample, this.corridorScale);
     this.player.dangerTop = collision.dangerTop;
     this.player.dangerBottom = collision.dangerBottom;
 
     if (collision.collided) {
-      this.triggerLocalCrash(collision.hitCause, sample);
-      return;
+      const effectiveHalf = sample.halfWidth * this.corridorScale;
+      const safeMargin = this.player.hitboxRadius + 6;
+      const clampedY =
+        collision.hitCause === 'top'
+          ? sample.centerY - effectiveHalf + safeMargin
+          : sample.centerY + effectiveHalf - safeMargin;
+
+      if (this.buffs.turboSec > 0 || this.buffs.invincibleSec > 0) {
+        // 無敵衝刺或保護期內：自動安全貼邊回彈，絕不暴斃
+        this.player.y = clampedY;
+        this.player.vy = collision.hitCause === 'top' ? Math.max(40, -this.player.vy * 0.35) : Math.min(-40, -this.player.vy * 0.35);
+      } else if (this.buffs.hasShield) {
+        // 🛡️ 觸發停損護盾免死一次！
+        this.consumeShieldSave(
+          collision.hitCause === 'top' ? sample.centerY - effectiveHalf + 24 : sample.centerY + effectiveHalf - 24,
+          collision.hitCause === 'top' ? 115 : -115,
+          '🛡️ 觸發停損・免死一次！'
+        );
+      } else {
+        this.triggerLocalCrash(collision.hitCause, sample);
+        return;
+      }
     }
 
-    // 華爾街極限障礙物碰撞檢測
+    // 華爾街極限障礙物碰撞檢測（⚡ 無敵衝刺直接撞碎賺分 / 🛡️ 護盾擋下並震碎障礙）
     if (this.obstacles.isEnabled()) {
-      const obsHit = evaluateObstacleCollision(
+      const obsHit = findCollidingObstacle(
         this.player,
         this.obstacles.getObstacles(),
         this.elapsedSec
       );
       if (obsHit) {
-        this.triggerLocalCrash(obsHit, sample);
-        return;
+        if (this.buffs.turboSec > 0) {
+          this.obstacles.removeObstacleById(obsHit.obstacle.id);
+          const bonus = Math.round(GAME_CONFIG.powerups.turboSmashBonus * this.player.combo);
+          this.score += bonus;
+          this.shakeTime = 0.16;
+          this.sound.playObstacleSmash();
+          this.particles.emitPowerupBurst(obsHit.obstacle.x, this.player.y, '#fde047', 26);
+          this.spawnFloatingText(this.player.x, this.player.y - 26, `⚡ 撞碎障礙 +${bonus}`, '#fde047', 1.15);
+        } else if (this.buffs.invincibleSec > 0) {
+          // 保護期內無敵穿過
+        } else if (this.buffs.hasShield) {
+          this.obstacles.removeObstacleById(obsHit.obstacle.id);
+          this.consumeShieldSave(this.player.y, 0, '🛡️ 護盾擋下傷害！');
+        } else {
+          this.triggerLocalCrash(obsHit.cause, sample);
+          return;
+        }
       }
     }
 
-    // 近邊危險雷達警示音
-    const maxDanger = Math.max(collision.dangerTop, collision.dangerBottom);
+    // 近邊危險雷達警示音（無敵期間不吵人）
+    const maxDanger =
+      this.buffs.turboSec > 0 || this.buffs.invincibleSec > 0
+        ? 0
+        : Math.max(collision.dangerTop, collision.dangerBottom);
     this.sound.updateDangerProximity(maxDanger, dt);
 
     // 精準跟單倍率與音效
@@ -855,18 +955,20 @@ export class GameEngine {
       this.sound.playComboDrop();
     }
 
-    // 得分計算
+    // 得分計算（⚡ 槓桿衝刺期間額外享 x2 倍分數！）
     const preset = DIFFICULTY_PRESETS[this.difficulty];
     const eventBonus = MARKET_EVENTS[sample.eventType].scoreBonus;
+    const turboMult = this.buffs.turboSec > 0 ? GAME_CONFIG.powerups.turboScoreMult : 1.0;
     const basePointsPerSec = 18;
-    this.score += basePointsPerSec * preset.scoreMultiplier * this.player.combo * eventBonus * dt;
+    this.score +=
+      basePointsPerSec * preset.scoreMultiplier * this.player.combo * eventBonus * turboMult * dt;
 
     // 尾跡記錄
     this.player.trail.push({
       x: this.player.x,
       y: this.player.y,
-      thrusting: isThrusting,
-      alphaZone: collision.inAlphaZone,
+      thrusting: isThrusting || this.buffs.turboSec > 0,
+      alphaZone: collision.inAlphaZone || this.buffs.turboSec > 0,
       trend: sample.trend,
     });
     if (this.player.trail.length > GAME_CONFIG.maxTrailLength) {
@@ -885,7 +987,9 @@ export class GameEngine {
     );
     this.sound.setThrusting(isThrusting, climbIntensity);
 
-    if (isThrusting) {
+    if (this.buffs.turboSec > 0) {
+      this.particles.emitTurboTrail(this.player.x, this.player.y);
+    } else if (isThrusting) {
       this.particles.emitRocketThrust(this.player.x, this.player.y, this.player.angle);
     }
     if (collision.inAlphaZone) {
@@ -925,6 +1029,145 @@ export class GameEngine {
     }
   }
 
+  private stepBuffTimers(dt: number): void {
+    const wasTurbo = this.buffs.turboSec > 0;
+    if (this.buffs.invincibleSec > 0) {
+      this.buffs.invincibleSec = Math.max(0, this.buffs.invincibleSec - dt);
+    }
+    if (this.buffs.turboSec > 0) {
+      this.buffs.turboSec = Math.max(0, this.buffs.turboSec - dt);
+      if (wasTurbo && this.buffs.turboSec === 0) {
+        // 加速結束附贈短暫保護，避免剛降速措手不及
+        this.buffs.invincibleSec = Math.max(
+          this.buffs.invincibleSec,
+          GAME_CONFIG.powerups.turboEndGraceSec
+        );
+      }
+    }
+    if (this.buffs.qeSec > 0) {
+      this.buffs.qeSec = Math.max(0, this.buffs.qeSec - dt);
+    }
+    if (this.buffs.magnetSec > 0) {
+      this.buffs.magnetSec = Math.max(0, this.buffs.magnetSec - dt);
+    }
+    if (this.buffs.slowMoSec > 0) {
+      this.buffs.slowMoSec = Math.max(0, this.buffs.slowMoSec - dt);
+    }
+
+    // 同步背景配樂動態變速（加速 +14 BPM / 慢動作 -18 BPM）
+    if (this.buffs.turboSec > 0) {
+      this.sound.setMusicTempoModifier(14, 1.2);
+    } else if (this.buffs.slowMoSec > 0) {
+      this.sound.setMusicTempoModifier(-18, 0.72);
+    } else {
+      this.sound.setMusicTempoModifier(0, 1.0);
+    }
+  }
+
+  private applyPickedPowerup(item: PowerupItem): void {
+    const meta = POWERUP_META[item.kind];
+    this.sound.playPowerupPickup(item.kind);
+    this.particles.emitPowerupBurst(item.x, item.y, meta.color, item.kind === 'DIVIDEND' ? 12 : 22);
+
+    switch (item.kind) {
+      case 'DIVIDEND': {
+        const pts = Math.round(GAME_CONFIG.powerups.dividendBasePoints * this.player.combo);
+        this.score += pts;
+        this.spawnFloatingText(item.x, item.y - 14, `+$${pts}`, '#fde047', 1.0);
+        break;
+      }
+      case 'SHIELD': {
+        if (this.buffs.hasShield) {
+          const pts = Math.round(GAME_CONFIG.powerups.shieldDuplicateBonus * this.player.combo);
+          this.score += pts;
+          this.spawnFloatingText(item.x, item.y - 18, `🛡️ 護盾獎勵 +${pts}`, '#38bdf8', 1.05);
+        } else {
+          this.buffs.hasShield = true;
+          this.spawnFloatingText(item.x, item.y - 18, '🛡️ 避險護盾啟動！', '#38bdf8', 1.12);
+        }
+        break;
+      }
+      case 'TURBO': {
+        this.buffs.turboSec = GAME_CONFIG.powerups.turboDurationSec;
+        this.buffs.slowMoSec = 0; // 加速優先，直接解除慢動作
+        this.shakeTime = 0.14;
+        this.spawnFloatingText(item.x, item.y - 20, '⚡ 槓桿無敵衝刺 x2！', '#fde047', 1.2);
+        break;
+      }
+      case 'QE_EXPAND': {
+        this.buffs.qeSec = GAME_CONFIG.powerups.qeDurationSec;
+        this.spawnFloatingText(item.x, item.y - 18, '📈 量化寬鬆・通道 +35%！', '#00ff88', 1.12);
+        break;
+      }
+      case 'MAGNET': {
+        this.buffs.magnetSec = GAME_CONFIG.powerups.magnetDurationSec;
+        this.spawnFloatingText(item.x, item.y - 18, '🧲 籌碼磁鐵啟動！', '#f472b6', 1.1);
+        break;
+      }
+      case 'SLOW_MO': {
+        if (this.buffs.turboSec > 0) {
+          // 衝刺期間免疫誤降速，改發豐厚獎勵分
+          const pts = Math.round(GAME_CONFIG.powerups.slowMoDuringTurboBonus * this.player.combo);
+          this.score += pts;
+          this.spawnFloatingText(item.x, item.y - 18, `🐢 慢動作獎勵 +${pts}`, '#2dd4bf', 1.05);
+        } else {
+          this.buffs.slowMoSec = GAME_CONFIG.powerups.slowMoDurationSec;
+          this.spawnFloatingText(item.x, item.y - 18, '🐢 慢動作看盤 -30%！', '#2dd4bf', 1.1);
+        }
+        break;
+      }
+    }
+
+    // 吃到道具立即同步一次 HUD Buff 列
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  private consumeShieldSave(safeY: number, bounceVy: number, message: string): void {
+    this.buffs.hasShield = false;
+    this.buffs.invincibleSec = GAME_CONFIG.powerups.shieldInvincibleSec;
+    this.player.y = safeY;
+    if (bounceVy !== 0) {
+      this.player.vy = bounceVy;
+    }
+    this.shakeTime = 0.24;
+    this.sound.playShieldBreak();
+    this.particles.emitShieldBreak(this.player.x, this.player.y);
+    this.spawnFloatingText(this.player.x, this.player.y - 28, message, '#38bdf8', 1.22);
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    scale = 1.0
+  ): void {
+    this.floatingTexts.push({
+      x,
+      y,
+      text,
+      color,
+      life: 1.05,
+      maxLife: 1.05,
+      scale,
+    });
+    if (this.floatingTexts.length > 18) {
+      this.floatingTexts.shift();
+    }
+  }
+
+  private updateFloatingTexts(dt: number): void {
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatingTexts[i];
+      ft.life -= dt;
+      ft.y -= 42 * dt;
+      if (ft.life <= 0) {
+        this.floatingTexts.splice(i, 1);
+      }
+    }
+  }
+
   private updateRemotePlayersInterpolation(dt: number): void {
     const smooth = Math.min(1, dt * 16);
     this.remotePlayers.forEach((rp) => {
@@ -961,6 +1204,7 @@ export class GameEngine {
     this.crashFlash = 1.0;
 
     this.sound.playCrash();
+    this.sound.setMusicTempoModifier(0, 1.0);
     this.particles.emitCrashExplosion(this.player.x, this.player.y);
 
     // 寫入含精確日期時間的歷史高分紀錄榜
@@ -1058,11 +1302,15 @@ export class GameEngine {
       localPlayerColor: this.localPlayerColor,
       selfSpotlightAlpha,
       isCountdown: this.countdownRemainSec > 0,
+      corridorScale: this.corridorScale,
+      buffs: { ...this.buffs },
       cameraX: this.cameraX,
       cameraY: this.cameraY,
       playerScreenX,
       points: this.market.getPoints(),
       obstacles: this.obstacles.getObstacles(),
+      powerups: this.powerups.getItems(),
+      floatingTexts: this.floatingTexts,
       remotePlayers: Array.from(this.remotePlayers.values()),
       player: this.player,
       currentSample: sample,
@@ -1105,6 +1353,7 @@ export class GameEngine {
       liveStandings: this.buildLiveStandings(),
       isHost: this.multiplayer.getIsHost(),
       selfId: this.multiplayer.getSelfId(),
+      buffs: { ...this.buffs },
     });
   }
 }

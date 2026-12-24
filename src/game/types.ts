@@ -17,6 +17,43 @@ export type HitCause = 'top' | 'bottom' | 'obstacle_gate' | 'obstacle_mine' | nu
 
 export type ObstacleKind = 'CIRCUIT_BREAKER' | 'BEAR_MINE';
 
+export type PowerupKind =
+  | 'SHIELD'
+  | 'TURBO'
+  | 'DIVIDEND'
+  | 'QE_EXPAND'
+  | 'MAGNET'
+  | 'SLOW_MO';
+
+export interface PowerupItem {
+  id: number;
+  kind: PowerupKind;
+  x: number;
+  y: number;
+  radius: number;
+  bobPhase: number;
+  collected: boolean;
+}
+
+export interface ActiveBuffs {
+  hasShield: boolean;
+  invincibleSec: number;
+  turboSec: number;
+  qeSec: number;
+  magnetSec: number;
+  slowMoSec: number;
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+  scale: number;
+}
+
 export interface DifficultyPreset {
   id: DifficultyId;
   label: string;
@@ -196,4 +233,5 @@ export interface HudSnapshot {
   liveStandings: RoomMember[];
   isHost: boolean;
   selfId: string;
+  buffs: ActiveBuffs;
 }

@@ -110,6 +110,73 @@ export class ParticleSystem {
     }
   }
 
+  /**
+   * 拾取小道具或股息金幣時的發光星爆粒子
+   */
+  public emitPowerupBurst(worldX: number, worldY: number, color: string, count = 18): void {
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
+      const speed = 70 + Math.random() * 170;
+      const life = 0.28 + Math.random() * 0.28;
+      this.particles.push({
+        x: worldX,
+        y: worldY,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed,
+        life,
+        maxLife: life,
+        size: 2.5 + Math.random() * 3.5,
+        color: i % 3 === 0 ? '#ffffff' : color,
+        glow: true,
+        kind: 'spark',
+      });
+    }
+  }
+
+  /**
+   * 🛡️ 護盾觸發免死碎裂的青藍能量碎片
+   */
+  public emitShieldBreak(worldX: number, worldY: number): void {
+    const palette = ['#38bdf8', '#7dd3fc', '#ffffff', '#00ff88'];
+    for (let i = 0; i < 32; i++) {
+      const a = (Math.PI * 2 * i) / 32 + (Math.random() - 0.5) * 0.2;
+      const speed = 110 + Math.random() * 210;
+      const life = 0.35 + Math.random() * 0.35;
+      this.particles.push({
+        x: worldX + Math.cos(a) * 18,
+        y: worldY + Math.sin(a) * 18,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed,
+        life,
+        maxLife: life,
+        size: 3 + Math.random() * 4,
+        color: palette[i % palette.length],
+        glow: true,
+        kind: 'spark',
+      });
+    }
+  }
+
+  /**
+   * ⚡ 槓桿無敵衝刺時的紫金超音速噴射火焰
+   */
+  public emitTurboTrail(worldX: number, worldY: number): void {
+    for (let i = 0; i < 2; i++) {
+      this.particles.push({
+        x: worldX - 16 + (Math.random() - 0.5) * 6,
+        y: worldY + (Math.random() - 0.5) * 16,
+        vx: -260 - Math.random() * 180,
+        vy: (Math.random() - 0.5) * 55,
+        life: 0.16 + Math.random() * 0.14,
+        maxLife: 0.3,
+        size: 3.5 + Math.random() * 3.5,
+        color: i === 0 ? '#fde047' : '#c084fc',
+        glow: true,
+        kind: 'flame',
+      });
+    }
+  }
+
   public update(dt: number): void {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
