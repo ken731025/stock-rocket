@@ -171,6 +171,8 @@ export class GameEngine {
     }
     this.sound.dispose();
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
@@ -204,6 +206,8 @@ export class GameEngine {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
@@ -220,11 +224,34 @@ export class GameEngine {
       }
     });
 
+    // iOS Safari 觸控長按防誤觸選取與同步解鎖音效
+    this.canvas.addEventListener(
+      'touchstart',
+      (e) => {
+        this.sound.unlock();
+        if (this.phase === 'playing') {
+          e.preventDefault();
+          this.pointerThrustHeld = true;
+          if (this.awaitingLaunch) {
+            this.beginFlightLaunch();
+          }
+        }
+      },
+      { passive: false }
+    );
+
     const releasePointer = () => {
       this.pointerThrustHeld = false;
     };
+    const releaseTouch = (e: TouchEvent) => {
+      if (e.touches.length === 0) {
+        this.pointerThrustHeld = false;
+      }
+    };
     window.addEventListener('pointerup', releasePointer);
     window.addEventListener('pointercancel', releasePointer);
+    window.addEventListener('touchend', releaseTouch);
+    window.addEventListener('touchcancel', releasePointer);
   }
 
   private handleResize = (): void => {

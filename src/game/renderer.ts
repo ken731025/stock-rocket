@@ -34,8 +34,9 @@ export class GameRenderer {
 
   public resize(): { width: number; height: number } {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    const vp = window.visualViewport;
+    const width = Math.round(vp?.width || window.innerWidth);
+    const height = Math.round(vp?.height || window.innerHeight);
     this.canvas.width = Math.floor(width * dpr);
     this.canvas.height = Math.floor(height * dpr);
     this.canvas.style.width = `${width}px`;
