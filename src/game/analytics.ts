@@ -92,6 +92,7 @@ export class AnalyticsTracker {
   private source: TrafficSource;
   private referrerHost: string;
   private device: DeviceType;
+  private playerName = '交易員';
   private presenceState: 'menu' | 'playing' | 'lobby' | 'gameover' = 'menu';
   private heartbeatTimer: number | null = null;
 
@@ -126,6 +127,13 @@ export class AnalyticsTracker {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+  }
+
+  public setPlayerName(name: string): void {
+    const clean = (name || '交易員').trim().slice(0, 14) || '交易員';
+    if (this.playerName === clean) return;
+    this.playerName = clean;
+    this.sendPresenceHeartbeat();
   }
 
   public setPresenceState(state: 'menu' | 'playing' | 'lobby' | 'gameover'): void {
@@ -204,6 +212,7 @@ export class AnalyticsTracker {
         device: this.device,
         source: this.source,
         state: this.presenceState,
+        playerName: this.playerName,
         isAdminSelf: this.isAdminDevice(),
       },
       { merge: true }

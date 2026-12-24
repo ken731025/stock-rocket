@@ -1,7 +1,7 @@
 import './style.css';
 import { DIFFICULTY_PRESETS, GAME_CONFIG, MARKET_EVENTS } from './game/config';
 import { GameEngine } from './game/engine';
-import { formatRecordDateTime } from './game/leaderboard';
+import { formatRecordDateTime, pickRandomTraderName } from './game/leaderboard';
 import { buildInviteUrl, getInviteRoomCodeFromUrl } from './game/multiplayer';
 import {
   KNOWLEDGE_CARDS,
@@ -41,6 +41,7 @@ const canvas = getEl<HTMLCanvasElement>('game-canvas');
 // HUD 元素
 const hudPrice = getEl<HTMLSpanElement>('hud-price');
 const hudChange = getEl<HTMLSpanElement>('hud-change');
+const hudPlayerName = getEl<HTMLSpanElement>('hud-player-name');
 const hudScore = getEl<HTMLSpanElement>('hud-score');
 const hudBest = getEl<HTMLSpanElement>('hud-best');
 const hudEvent = getEl<HTMLDivElement>('hud-event');
@@ -70,6 +71,8 @@ const overlayPause = getEl<HTMLElement>('overlay-pause');
 const overlayGameOver = getEl<HTMLElement>('overlay-gameover');
 const startBest = getEl<HTMLElement>('start-best');
 const startCodexProgress = getEl<HTMLElement>('start-codex-progress');
+const inputStartName = getEl<HTMLInputElement>('input-start-name');
+const btnRandomName = getEl<HTMLButtonElement>('btn-random-name');
 const quoteTicker = getEl<HTMLButtonElement>('quote-ticker');
 const quoteText = getEl<HTMLSpanElement>('quote-text');
 
@@ -334,10 +337,11 @@ function syncHud(snap: HudSnapshot): void {
   hudChange.classList.toggle('up', isPositive);
   hudChange.classList.toggle('down', !isPositive);
 
-  // 分數、最高分與圖鑑解鎖進度
+  // 分數、最高分、玩家代號與圖鑑解鎖進度
   hudScore.textContent = snap.score.toLocaleString();
   hudBest.textContent = snap.bestScore.toLocaleString();
   startBest.textContent = snap.bestScore.toLocaleString();
+  hudPlayerName.textContent = `👤 ${snap.playerName}`;
   startCodexProgress.textContent = `${snap.codexUnlockedCount}/${snap.codexTotalCount}`;
 
   // 市場事件快訊
@@ -497,9 +501,52 @@ const engine = new GameEngine(canvas, {
   },
 });
 
-// 預填上次儲存的玩家暱稱與首頁金句
-inputNickname.value = engine.getPlayerName();
+// 預填上次儲存的玩家暱稱（首頁與多人大廳雙向即時同步）與首頁金句
+function syncNameInputs(savedName: string, skipEl?: HTMLInputElement): void {
+  if (skipEl !== inputStartName) {
+    inputStartName.value = savedName === '交易員' ? '' : savedName;
+  }
+  if (skipEl !== inputNickname) {
+    inputNickname.value = savedName;
+  }
+}
+
+syncNameInputs(engine.getPlayerName());
 quoteText.textContent = TRADER_QUOTES[quoteIndex];
+
+inputStartName.addEventListener('input', () => {
+  const saved = engine.setPlayerName(inputStartName.value);
+  inputNickname.value = saved;
+});
+
+inputStartName.addEventListener('blur', () => {
+  const saved = engine.setPlayerName(inputStartName.value);
+  syncNameInputs(saved);
+});
+
+inputStartName.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const saved = engine.setPlayerName(inputStartName.value);
+    syncNameInputs(saved);
+    inputStartName.blur();
+    engine.playUiClick();
+    engine.startNewGame(false);
+  }
+});
+
+inputNickname.addEventListener('input', () => {
+  const saved = engine.setPlayerName(inputNickname.value);
+  inputStartName.value = saved === '交易員' ? '' : saved;
+});
+
+btnRandomName.addEventListener('click', () => {
+  engine.playUiClick();
+  const next = pickRandomTraderName(engine.getPlayerName());
+  const saved = engine.setPlayerName(next);
+  inputStartName.value = saved;
+  inputNickname.value = saved;
+});
 
 quoteTicker.addEventListener('click', () => {
   engine.playUiClick();
@@ -858,6 +905,8 @@ btnCopyInvite.addEventListener('click', async () => {
 
 // 綁定核心遊戲控制按鈕
 btnStart.addEventListener('click', () => {
+  const saved = engine.setPlayerName(inputStartName.value);
+  syncNameInputs(saved);
   engine.playUiClick();
   engine.startNewGame(false);
 });

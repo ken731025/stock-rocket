@@ -143,9 +143,10 @@ export class GameEngine {
     this.leaderboard = new LeaderboardStore();
     this.codex = new CodexStore();
     this.analytics = new AnalyticsTracker();
-    this.analytics.start();
     this.bestScore = this.leaderboard.getBestScore();
     this.playerName = this.leaderboard.getSavedPlayerName();
+    this.analytics.setPlayerName(this.playerName);
+    this.analytics.start();
 
     this.multiplayer = new MultiplayerManager({
       onRoomUpdate: (snap) => {
@@ -193,6 +194,8 @@ export class GameEngine {
 
   public setPlayerName(name: string): string {
     this.playerName = this.leaderboard.savePlayerName(name);
+    this.analytics.setPlayerName(this.playerName);
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
     return this.playerName;
   }
 
@@ -1596,6 +1599,7 @@ export class GameEngine {
       reviewCardIsNew: this.reviewCardIsNew,
       codexUnlockedCount: this.codex.getProgress().unlocked,
       codexTotalCount: this.codex.getProgress().total,
+      playerName: this.playerName,
     });
   }
 }

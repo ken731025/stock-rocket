@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_PLAYER_NAME,
   LEGACY_BEST_SCORE_KEY,
   LeaderboardStore,
   MAX_STORED_RECORDS,
+  RANDOM_TRADER_NAMES,
   formatRecordDateTime,
+  pickRandomTraderName,
+  sanitizePlayerName,
   type StorageLike,
 } from '../game/leaderboard';
 
@@ -67,5 +71,15 @@ describe('歷史高分紀錄榜 (LeaderboardStore)', () => {
     expect(records.length).toBe(1);
     expect(records[0].score).toBe(1759);
     expect(records[0].playedAtIso).toBeTruthy();
+  });
+
+  it('sanitizePlayerName 與 pickRandomTraderName 正確正規化與產生不重複代號', () => {
+    expect(sanitizePlayerName('   ')).toBe(DEFAULT_PLAYER_NAME);
+    expect(sanitizePlayerName('  Ken   Pro  ')).toBe('Ken Pro');
+    expect(sanitizePlayerName('一二三四五六七八九十甲乙丙丁戊己')).toHaveLength(14);
+
+    const picked = pickRandomTraderName('華爾街火箭', () => 0);
+    expect(RANDOM_TRADER_NAMES).toContain(picked);
+    expect(picked).not.toBe('華爾街火箭');
   });
 });

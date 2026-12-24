@@ -4,6 +4,49 @@ export const RECORDS_STORAGE_KEY = 'stock_rocket_records_v1';
 export const LEGACY_BEST_SCORE_KEY = 'stock_rocket_best_score_v1';
 export const PLAYER_NAME_STORAGE_KEY = 'stock_rocket_player_name_v1';
 export const MAX_STORED_RECORDS = 20;
+export const DEFAULT_PLAYER_NAME = '交易員';
+export const MAX_PLAYER_NAME_LEN = 14;
+
+export const RANDOM_TRADER_NAMES: readonly string[] = [
+  '華爾街火箭',
+  '當沖阿明',
+  '鑽石手戰神',
+  '巴菲特學徒',
+  '配息收藏家',
+  '避險大師',
+  '不追高大俠',
+  '布林操盤手',
+  '多頭急先鋒',
+  '定期定額王',
+  '黑天鵝獵人',
+  '複利雪球人',
+  '穩健存股族',
+  '閃崩生存者',
+  '噴射交易員',
+  '股海衝浪客',
+];
+
+/**
+ * 清理並正規化玩家名稱（移除前後空白、限制最多 14 字，留空退回預設「交易員」）
+ */
+export function sanitizePlayerName(raw: string): string {
+  const cleaned = (raw || '').replace(/\s+/g, ' ').trim().slice(0, MAX_PLAYER_NAME_LEN);
+  return cleaned.length > 0 ? cleaned : DEFAULT_PLAYER_NAME;
+}
+
+/**
+ * 隨機挑選一個有趣的金融代號，並盡量避開目前名稱
+ */
+export function pickRandomTraderName(
+  exclude?: string,
+  rng: () => number = Math.random
+): string {
+  const pool = exclude
+    ? RANDOM_TRADER_NAMES.filter((n) => n !== exclude)
+    : RANDOM_TRADER_NAMES;
+  const list = pool.length > 0 ? pool : RANDOM_TRADER_NAMES;
+  return list[Math.floor(rng() * list.length) % list.length];
+}
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -87,7 +130,7 @@ export class LeaderboardStore {
       score: cleanScore,
       difficulty: input.difficulty,
       mode: input.mode,
-      playerName: (input.playerName || '交易員').trim().slice(0, 14) || '交易員',
+      playerName: sanitizePlayerName(input.playerName),
       peakPrice: Math.round(input.peakPrice * 100) / 100,
       finalPrice: Math.round(input.finalPrice * 100) / 100,
       maxCombo: Math.round(input.maxCombo * 10) / 10,
@@ -119,16 +162,16 @@ export class LeaderboardStore {
     try {
       const saved = this.storage?.getItem(PLAYER_NAME_STORAGE_KEY);
       if (saved && saved.trim().length > 0) {
-        return saved.trim().slice(0, 14);
+        return sanitizePlayerName(saved);
       }
     } catch {
       // 忽略私密瀏覽限制
     }
-    return '交易員';
+    return DEFAULT_PLAYER_NAME;
   }
 
   public savePlayerName(name: string): string {
-    const clean = name.trim().slice(0, 14) || '交易員';
+    const clean = sanitizePlayerName(name);
     try {
       this.storage?.setItem(PLAYER_NAME_STORAGE_KEY, clean);
     } catch {

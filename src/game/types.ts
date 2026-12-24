@@ -239,4 +239,5 @@ export interface HudSnapshot {
   reviewCardIsNew: boolean;
   codexUnlockedCount: number;
   codexTotalCount: number;
+  playerName: string;
 }
