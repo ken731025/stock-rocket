@@ -115,16 +115,16 @@
             </button>
           </div>
         </div>
+
+        <!-- 3.0 飛行中頂部新聞跑馬燈（納入 HUD 自然流，永不與事件列重疊） -->
+        <div id="v3-news-ticker" class="v3-news-ticker hidden" aria-live="polite">
+          <span id="v3-news-ticker-badge" class="v3-news-badge">LIVE</span>
+          <span id="v3-news-ticker-text" class="v3-news-text"></span>
+        </div>
+
+        <!-- 生效中的金融道具 Buff 狀態列（納入 HUD 最底列，永不與跑馬燈重疊） -->
+        <div id="buff-bar" class="buff-bar hidden" aria-live="polite"></div>
       </header>
-
-      <!-- 生效中的金融道具 Buff 狀態列（無道具時自動隱藏） -->
-      <div id="buff-bar" class="buff-bar hidden" aria-live="polite"></div>
-
-      <!-- 3.0 飛行中頂部新聞跑馬燈（台味名嘴 / 鮑爾 / 財經對講機 / 實盤行情） -->
-      <div id="v3-news-ticker" class="v3-news-ticker hidden" aria-live="polite">
-        <span id="v3-news-ticker-badge" class="v3-news-badge">LIVE</span>
-        <span id="v3-news-ticker-text" class="v3-news-text"></span>
-      </div>
 
       <!-- 3.0 1x~100x 即時歐印槓桿拉桿 -->
       <div id="v3-leverage-bar" class="v3-leverage-bar hidden" aria-label="即時槓桿倍率">

@@ -1193,16 +1193,16 @@ button {
   color: #fde68a;
 }
 
-/* ==================== 生效中金融道具 Buff 狀態列 ==================== */
+/* ==================== 生效中金融道具 Buff 狀態列（HUD 自然流底列） ==================== */
 .buff-bar {
-  position: fixed;
-  top: max(76px, calc(66px + env(safe-area-inset-top)));
-  left: max(18px, env(safe-area-inset-left));
-  z-index: 11;
+  grid-column: 1 / -1;
+  order: 5;
+  justify-self: start;
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-start;
   gap: 8px;
-  max-width: min(360px, calc(100vw - 24px));
+  max-width: min(420px, 100%);
   pointer-events: none;
 }
 
@@ -2943,9 +2943,8 @@ button {
   }
 
   .buff-bar {
-    top: max(106px, calc(98px + env(safe-area-inset-top)));
-    left: max(10px, env(safe-area-inset-left));
     gap: 5px;
+    max-width: 100%;
   }
 
   .buff-pill {
@@ -3589,21 +3588,19 @@ button {
   color: #ffffff;
 }
 
-/* ==================== 飛行中 3.0 精巧 HUD ==================== */
+/* ==================== 飛行中 3.0 精巧 HUD（納入 HUD 自然流，零重疊） ==================== */
 .v3-news-ticker {
-  position: fixed;
-  top: max(74px, calc(66px + env(safe-area-inset-top)));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 11;
+  grid-column: 1 / -1;
+  order: 4;
+  justify-self: center;
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: min(640px, calc(100vw - 24px));
+  max-width: min(580px, 100%);
   padding: 5px 12px;
   border-radius: 999px;
-  background: rgba(11, 17, 32, 0.88);
-  border: 1px solid rgba(251, 191, 36, 0.42);
+  background: rgba(11, 17, 32, 0.9);
+  border: 1px solid rgba(251, 191, 36, 0.44);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
   font-size: 12px;
   font-weight: 700;
@@ -4028,9 +4025,11 @@ button {
   }
 
   .v3-news-ticker {
-    top: max(104px, calc(96px + env(safe-area-inset-top)));
+    width: 100%;
+    max-width: 100%;
+    justify-self: stretch;
     font-size: 11px;
-    padding: 4px 9px;
+    padding: 4px 8px;
   }
 
   .v3-leverage-bar,
@@ -4054,5 +4053,221 @@ button {
 
   .v3-ticker-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ==================== 窄螢幕＆超窄螢幕（680px / 480px / 320px iPhone Duo）頂部 HUD 零裁切重排 ==================== */
+@media (max-width: 680px) {
+  .hud {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto;
+    align-items: center;
+    gap: 6px;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px
+      max(8px, env(safe-area-inset-left));
+  }
+
+  .hud-left,
+  .hud-right {
+    display: contents;
+  }
+
+  .combo-card,
+  .time-card {
+    display: none;
+  }
+
+  .ticker-card {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    width: 100%;
+    padding: 5px 8px;
+    overflow: hidden;
+  }
+
+  .ticker-symbol {
+    gap: 4px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  .hud-player-pill {
+    max-width: 76px;
+    padding: 1px 5px;
+    font-size: 10px;
+  }
+
+  .ticker-price-row {
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .price-val {
+    font-size: 15px;
+  }
+
+  .change-pill {
+    font-size: 10.5px;
+    padding: 1px 5px;
+  }
+
+  .hud-actions {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+    gap: 4px;
+  }
+
+  .score-card {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+    width: 100%;
+    justify-content: space-around;
+    padding: 4px 8px;
+    gap: 8px;
+  }
+
+  .metric.divider {
+    padding-left: 8px;
+  }
+
+  .metric-val {
+    font-size: 15px;
+  }
+
+  .hud-center {
+    grid-column: 2;
+    grid-row: 2;
+    order: 0;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .event-banner {
+    min-width: 0;
+    width: 100%;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+
+  .event-icon {
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+
+  .event-text {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .event-title {
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .event-sub {
+    display: none;
+  }
+
+  .v3-news-ticker {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    width: 100%;
+    max-width: 100%;
+    justify-self: stretch;
+    padding: 4px 8px;
+    font-size: 11px;
+    gap: 6px;
+  }
+
+  .buff-bar {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .launch-hint {
+    font-size: 11.5px;
+    padding: 7px 12px;
+    border-radius: 16px;
+    gap: 7px;
+    line-height: 1.35;
+    max-width: calc(100vw - 20px);
+  }
+
+  .launch-hint .keycap {
+    padding: 2px 6px;
+    font-size: 10.5px;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  .hud {
+    gap: 5px;
+    padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) 5px
+      max(6px, env(safe-area-inset-left));
+  }
+
+  .hud-actions {
+    gap: 4px;
+  }
+
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+    border-radius: 8px;
+  }
+
+  .ticker-card {
+    padding: 4px 6px;
+  }
+
+  .ticker-symbol {
+    font-size: 9.5px;
+  }
+
+  .hud-player-pill {
+    max-width: 58px;
+    font-size: 9.5px;
+  }
+
+  .price-val {
+    font-size: 13.5px;
+  }
+
+  .change-pill {
+    font-size: 9.5px;
+    padding: 1px 4px;
+  }
+
+  .score-card {
+    padding: 4px 6px;
+    gap: 6px;
+  }
+
+  .metric-label {
+    font-size: 9px;
+  }
+
+  .metric-val {
+    font-size: 13.5px;
+  }
+
+  .event-banner {
+    padding: 4px 7px;
+  }
+
+  .event-title {
+    font-size: 11px;
   }
 }
