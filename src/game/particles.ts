@@ -1,3 +1,7 @@
+import type { RocketTrailStyleId } from './v3/tycoonHq';
+
+export type ParticleTrailStyle = RocketTrailStyleId | 'classic' | 'kline_confetti';
+
 export interface Particle {
   x: number;
   y: number;
@@ -8,7 +12,7 @@ export interface Particle {
   size: number;
   color: string;
   glow: boolean;
-  kind: 'flame' | 'smoke' | 'spark' | 'explosion';
+  kind: 'flame' | 'smoke' | 'spark' | 'explosion' | 'cash' | 'kline' | 'diamond';
 }
 
 export class ParticleSystem {
@@ -19,13 +23,14 @@ export class ParticleSystem {
   }
 
   /**
-   * 火箭點火時從背包雙噴口噴出熾熱火焰與漸淡煙霧（支援皮膚專屬火焰配色）
+   * 火箭點火時從背包雙噴口噴出熾熱火焰與漸淡煙霧（支援皮膚專屬火焰配色與改裝廠尾焰風格）
    */
   public emitRocketThrust(
     worldX: number,
     worldY: number,
     angle: number,
-    flameColors: readonly [string, string, string] = ['#fff7c2', '#ff7b00', '#ff3366']
+    flameColors: readonly [string, string, string] = ['#fff7c2', '#ff7b00', '#ff3366'],
+    trailStyle: ParticleTrailStyle = 'classic_flame'
   ): void {
     // 噴口位於角色背後偏下方
     const cos = Math.cos(angle);
@@ -34,6 +39,70 @@ export class ParticleSystem {
     const nozzleLocalY = 8;
     const nx = worldX + nozzleLocalX * cos - nozzleLocalY * sin;
     const ny = worldY + nozzleLocalX * sin + nozzleLocalY * cos;
+
+    if (trailStyle === 'cash_rain') {
+      for (let i = 0; i < 2; i++) {
+        const spread = (Math.random() - 0.5) * 0.7;
+        const speed = 110 + Math.random() * 120;
+        const dir = angle + Math.PI * 0.65 + spread;
+        this.particles.push({
+          x: nx + (Math.random() - 0.5) * 6,
+          y: ny + (Math.random() - 0.5) * 5,
+          vx: Math.cos(dir) * speed - 45,
+          vy: Math.sin(dir) * speed + 55,
+          life: 0.35 + Math.random() * 0.25,
+          maxLife: 0.6,
+          size: 5 + Math.random() * 2.5,
+          color: i === 0 ? '#10b981' : '#fde047',
+          glow: true,
+          kind: 'cash',
+        });
+      }
+      return;
+    }
+
+    if (trailStyle === 'kline_sparks' || trailStyle === 'kline_confetti') {
+      for (let i = 0; i < 3; i++) {
+        const spread = (Math.random() - 0.5) * 0.65;
+        const speed = 130 + Math.random() * 140;
+        const dir = angle + Math.PI * 0.62 + spread;
+        this.particles.push({
+          x: nx + (Math.random() - 0.5) * 5,
+          y: ny + (Math.random() - 0.5) * 5,
+          vx: Math.cos(dir) * speed - 50,
+          vy: Math.sin(dir) * speed + 60,
+          life: 0.28 + Math.random() * 0.22,
+          maxLife: 0.5,
+          size: 4 + Math.random() * 3,
+          color: Math.random() < 0.55 ? '#00ff88' : '#ff3366',
+          glow: true,
+          kind: 'kline',
+        });
+      }
+      return;
+    }
+
+    if (trailStyle === 'diamond_dust') {
+      const dColors = ['#e0f2fe', '#38bdf8', '#c084fc'];
+      for (let i = 0; i < 3; i++) {
+        const spread = (Math.random() - 0.5) * 0.6;
+        const speed = 135 + Math.random() * 160;
+        const dir = angle + Math.PI * 0.62 + spread;
+        this.particles.push({
+          x: nx + (Math.random() - 0.5) * 6,
+          y: ny + (Math.random() - 0.5) * 6,
+          vx: Math.cos(dir) * speed - 55,
+          vy: Math.sin(dir) * speed + 55,
+          life: 0.3 + Math.random() * 0.24,
+          maxLife: 0.54,
+          size: 3.8 + Math.random() * 2.8,
+          color: dColors[i % dColors.length],
+          glow: true,
+          kind: 'diamond',
+        });
+      }
+      return;
+    }
 
     const [coreColor, midColor, outerColor] = flameColors;
 

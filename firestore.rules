@@ -80,5 +80,29 @@ service cloud.firestore {
                             && request.resource.data.playedAtMs is number;
       allow delete: if isAdmin();
     }
+
+    // 韭菜墓碑林＆遺言塗鴉牆：所有玩家可讀取與插碑／按上香笑死，僅管理員可刪除
+    match /tombstones/{scope}/entries/{docId} {
+      allow read: if true;
+      allow create: if scope.size() > 0
+                    && scope.size() <= 48
+                    && request.resource.data.keys().hasAll(['id', 'scope', 'playerName', 'x', 'y', 'epitaph', 'createdAtMs'])
+                    && request.resource.data.scope == scope
+                    && request.resource.data.playerName is string
+                    && request.resource.data.playerName.size() <= 20
+                    && request.resource.data.epitaph is string
+                    && request.resource.data.epitaph.size() <= 20
+                    && request.resource.data.x is number
+                    && request.resource.data.x >= 0
+                    && request.resource.data.x <= 9999999
+                    && request.resource.data.y is number
+                    && request.resource.data.y >= -999999
+                    && request.resource.data.y <= 999999
+                    && request.resource.data.createdAtMs is number;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['incenseCount', 'laughCount'])
+                    && (!('incenseCount' in request.resource.data) || (request.resource.data.incenseCount is number && request.resource.data.incenseCount >= 0))
+                    && (!('laughCount' in request.resource.data) || (request.resource.data.laughCount is number && request.resource.data.laughCount >= 0));
+      allow delete: if isAdmin();
+    }
   }
 }

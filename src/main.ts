@@ -30,11 +30,46 @@ import type {
   DifficultyId,
   EmoteId,
   HudSnapshot,
+  MultiPartyMode,
   RoomSnapshot,
-  RunKind,
   ScenarioId,
   SkinId,
+  V3LabConfig,
 } from './game/types';
+import { renderMarginCallNoticeCanvas } from './game/v3/anchorReplay';
+import {
+  renderBreakupContractCanvas,
+  type BondLeverageTier,
+} from './game/v3/coPilotBond';
+import type { LeverageTier } from './game/v3/leverageSlider';
+import type { LiveTickerSymbol } from './game/v3/liveTickerTrack';
+import {
+  computeWhatIfReceipt,
+  renderThermalReceiptCanvas,
+  resolveMacroWeather,
+  type MacroWeatherKind,
+} from './game/v3/macroWeatherReceipt';
+import {
+  getRivalGhostFromUrl,
+  renderBobaRevengeCertificateCanvas,
+} from './game/v3/rivalGhost';
+import type { ContractId } from './game/v3/roguelikeContracts';
+import {
+  decodeCustomChart,
+  encodeCustomChart,
+  extractCurveFromImageData,
+  normalizeHandDrawnCurve,
+  type CustomChartCurve,
+  type Point2D,
+} from './game/v3/snapChartTrack';
+import {
+  ENGINE_SOUND_CATALOG,
+  HQ_DECOR_CATALOG,
+  ROCKET_TRAIL_CATALOG,
+  type EngineSoundStyleId,
+  type HqDecorId,
+  type RocketTrailStyleId,
+} from './game/v3/tycoonHq';
 
 function formatTime(totalSec: number): string {
   const sec = Math.max(0, Math.floor(totalSec));
@@ -190,7 +225,8 @@ const btnCopyInvite = getEl<HTMLButtonElement>('btn-copy-invite');
 const lobbyDiffControls = getEl<HTMLDivElement>('lobby-diff-controls');
 const lobbyDiffReadonly = getEl<HTMLDivElement>('lobby-diff-readonly');
 const lobbyDiffLabel = getEl<HTMLElement>('lobby-diff-label');
-const btnLobbyBrawl = getEl<HTMLButtonElement>('btn-lobby-brawl');
+const lobbyPartyModes = getEl<HTMLDivElement>('lobby-party-modes');
+const lobbyPartyDesc = getEl<HTMLDivElement>('lobby-party-desc');
 const lobbyMemberCount = getEl<HTMLSpanElement>('lobby-member-count');
 const lobbyMembersList = getEl<HTMLDivElement>('lobby-members-list');
 const lobbyStatusMsg = getEl<HTMLDivElement>('lobby-status-msg');
@@ -218,12 +254,95 @@ const btnRestart = getEl<HTMLButtonElement>('btn-restart');
 const btnGoLeaderboard = getEl<HTMLButtonElement>('btn-go-leaderboard');
 const btnMenu = getEl<HTMLButtonElement>('btn-menu');
 
+// ==================== V3 3.0 新增 DOM 元素（全部宣告於 new GameEngine 之前，嚴禁 TDZ） ====================
+const panelModeLab = getEl<HTMLDivElement>('panel-mode-lab');
+const btnLabQuickLive = getEl<HTMLButtonElement>('btn-lab-quick-live');
+const btnLabQuickSnap = getEl<HTMLButtonElement>('btn-lab-quick-snap');
+const btnLabQuickOpen = getEl<HTMLButtonElement>('btn-lab-quick-open');
+const btnLabQuickAll = getEl<HTMLButtonElement>('btn-lab-quick-all');
+
+const skinsPanelWardrobe = getEl<HTMLDivElement>('skins-panel-wardrobe');
+const skinsPanelHq = getEl<HTMLDivElement>('skins-panel-hq');
+const hqSummaryCard = getEl<HTMLDivElement>('hq-summary-card');
+const hqDecorGrid = getEl<HTMLDivElement>('hq-decor-grid');
+const hqTrailGrid = getEl<HTMLDivElement>('hq-trail-grid');
+const hqSoundGrid = getEl<HTMLDivElement>('hq-sound-grid');
+
+const v3NewsTicker = getEl<HTMLDivElement>('v3-news-ticker');
+const v3NewsTickerBadge = getEl<HTMLSpanElement>('v3-news-ticker-badge');
+const v3NewsTickerText = getEl<HTMLSpanElement>('v3-news-ticker-text');
+const v3LeverageBar = getEl<HTMLDivElement>('v3-leverage-bar');
+const v3LevStatus = getEl<HTMLSpanElement>('v3-lev-status');
+const v3CopilotBar = getEl<HTMLDivElement>('v3-copilot-bar');
+const v3CopilotRole = getEl<HTMLSpanElement>('v3-copilot-role');
+const btnCopilotInsurance = getEl<HTMLButtonElement>('btn-copilot-insurance');
+const v3MoleBar = getEl<HTMLDivElement>('v3-mole-bar');
+const v3MoleRole = getEl<HTMLSpanElement>('v3-mole-role');
+const v3MoleCap = getEl<HTMLSpanElement>('v3-mole-cap');
+const v3MoleActions = getEl<HTMLDivElement>('v3-mole-actions');
+const btnMoleSabotageCrash = getEl<HTMLButtonElement>('btn-mole-sabotage-crash');
+const btnMoleSabotageFake = getEl<HTMLButtonElement>('btn-mole-sabotage-fake');
+const v3BettingPanel = getEl<HTMLElement>('v3-betting-panel');
+const v3BetChips = getEl<HTMLSpanElement>('v3-bet-chips');
+const v3BetSnipeStatus = getEl<HTMLDivElement>('v3-bet-snipe-status');
+const v3BetTargets = getEl<HTMLDivElement>('v3-bet-targets');
+
+const overlayV3Lab = getEl<HTMLElement>('overlay-v3-lab');
+const v3LabPanelGameplay = getEl<HTMLDivElement>('v3-lab-panel-gameplay');
+const v3LabPanelMarket = getEl<HTMLDivElement>('v3-lab-panel-market');
+const v3LabPanelSensors = getEl<HTMLDivElement>('v3-lab-panel-sensors');
+const btnLabEnableAll = getEl<HTMLButtonElement>('btn-lab-enable-all');
+const btnLabReset = getEl<HTMLButtonElement>('btn-lab-reset');
+const btnLabStartRun = getEl<HTMLButtonElement>('btn-lab-start-run');
+const btnLabDemoCopilot = getEl<HTMLButtonElement>('btn-lab-demo-copilot');
+const btnLabDemoMole = getEl<HTMLButtonElement>('btn-lab-demo-mole');
+const btnV3LabClose = getEl<HTMLButtonElement>('btn-v3-lab-close');
+const inputSnapChartFile = getEl<HTMLInputElement>('input-snap-chart-file');
+const snapDrawCanvas = getEl<HTMLCanvasElement>('snap-draw-canvas');
+const btnSnapClear = getEl<HTMLButtonElement>('btn-snap-clear');
+const snapChartStatus = getEl<HTMLDivElement>('snap-chart-status');
+const btnSnapLaunch = getEl<HTMLButtonElement>('btn-snap-launch');
+const btnSnapCopyUrl = getEl<HTMLButtonElement>('btn-snap-copy-url');
+const btnSensorMic = getEl<HTMLButtonElement>('btn-sensor-mic');
+const sensorMicMeterFill = getEl<HTMLDivElement>('sensor-mic-meter-fill');
+const inputMicSens = getEl<HTMLInputElement>('input-mic-sens');
+const sensorMicStatus = getEl<HTMLDivElement>('sensor-mic-status');
+const btnSensorTilt = getEl<HTMLButtonElement>('btn-sensor-tilt');
+const sensorTiltStatus = getEl<HTMLDivElement>('sensor-tilt-status');
+const btnSensorVoice = getEl<HTMLButtonElement>('btn-sensor-voice');
+
+const overlayRoguelike = getEl<HTMLElement>('overlay-roguelike');
+const roguelikeChoicesEl = getEl<HTMLDivElement>('roguelike-choices');
+const overlayMoleMeeting = getEl<HTMLElement>('overlay-mole-meeting');
+const moleMeetingTitle = getEl<HTMLElement>('mole-meeting-title');
+const moleMeetingTimer = getEl<HTMLDivElement>('mole-meeting-timer');
+const moleMeetingList = getEl<HTMLDivElement>('mole-meeting-list');
+const btnMoleVoteSkip = getEl<HTMLButtonElement>('btn-mole-vote-skip');
+
+const overlayV3Media = getEl<HTMLElement>('overlay-v3-media');
+const v3MediaCanvas = getEl<HTMLCanvasElement>('v3-media-canvas');
+const v3MediaHint = getEl<HTMLParagraphElement>('v3-media-hint');
+const btnV3MediaDownload = getEl<HTMLButtonElement>('btn-v3-media-download');
+const btnV3MediaClose = getEl<HTMLButtonElement>('btn-v3-media-close');
+
+const inputGoEpitaph = getEl<HTMLInputElement>('input-go-epitaph');
+const btnGoPlantTombstone = getEl<HTMLButtonElement>('btn-go-plant-tombstone');
+const goTombstoneFeedback = getEl<HTMLDivElement>('go-tombstone-feedback');
+const btnGoReplay = getEl<HTMLButtonElement>('btn-go-replay');
+const btnGoReceipt = getEl<HTMLButtonElement>('btn-go-receipt');
+const btnGoGhostLink = getEl<HTMLButtonElement>('btn-go-ghost-link');
+
+type StartTabKey = 'classic' | 'daily' | 'scenario' | 'lab';
+type SkinsTabKey = 'wardrobe' | 'hq';
+type V3LabTabKey = 'gameplay' | 'market' | 'sensors';
+type V3MediaTabKey = 'replay' | 'receipt' | 'margin_call' | 'breakup' | 'boba';
+
 let lastEventClass = 'event-normal';
 let currentLbScope: 'global' | 'daily' | 'local' = 'global';
 let currentLbFilter: DifficultyId | 'all' = 'all';
 let currentCodexView: 'codex' | 'achievements' = 'codex';
 let currentCodexFilter: KnowledgeCategory | 'all' = 'all';
-let selectedRunTab: RunKind = 'classic';
+let selectedRunTab: StartTabKey = 'classic';
 let selectedScenarioId: ScenarioId = 'covid_2020';
 let clearConfirmPending = false;
 let lobbyModalOpen = false;
@@ -233,6 +352,17 @@ let leaderboardModalOpen = false;
 let codexModalOpen = false;
 let shareModalOpen = false;
 let quizModalOpen = false;
+let v3LabModalOpen = false;
+let v3MediaModalOpen = false;
+let currentV3MediaTab: V3MediaTabKey = 'replay';
+let activeCustomCurve: CustomChartCurve | null = null;
+let handDrawPoints: Point2D[] = [];
+let isDrawingSnap = false;
+let v3ReplayRafId: number | null = null;
+let lastRoguelikeSignature = '';
+let lastMoleMeetingSignature = '';
+let lastBetRenderSignature = '';
+let lastGameOverSessionKey = '';
 let activeQuiz: QuizQuestion | null = null;
 let activeQuizIsRevive = false;
 let activeQuizWonRevive = false;
@@ -468,10 +598,16 @@ function syncRoomUi(snap: RoomSnapshot): void {
     lobbyDiffReadonly.classList.toggle('hidden', snap.isHost);
     lobbyDiffLabel.textContent = DIFFICULTY_PRESETS[snap.difficulty].label;
 
-    btnLobbyBrawl.disabled = !snap.isHost;
-    btnLobbyBrawl.classList.toggle('active', snap.brawlMode);
-    btnLobbyBrawl.setAttribute('aria-pressed', String(snap.brawlMode));
-    btnLobbyBrawl.textContent = snap.brawlMode ? '已開啟' : '已關閉';
+    const partyDescMap: Record<MultiPartyMode, string> = {
+      brawl: '加入「💣 利空炸彈」互整對手、淘汰可玩地下盤口，並支援 1~4 表情彈幕',
+      copilot: '雙人綁繩共乘一艘火箭！一人控油門閃躲、一人狂拉 1x~100x 槓桿與保險，爆倉吐絕交協議書',
+      mole: '秘密抽出 1 名主力內鬼暗中放閃崩割隊友，每 25 秒緊急股東大會 6 秒公投踢人！',
+    };
+    lobbyPartyDesc.textContent = partyDescMap[snap.partyMode] ?? partyDescMap.brawl;
+    lobbyPartyModes.querySelectorAll<HTMLButtonElement>('.party-mode-btn').forEach((btn) => {
+      btn.disabled = !snap.isHost;
+      btn.classList.toggle('active', btn.dataset.partyMode === snap.partyMode);
+    });
 
     lobbyDiffButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.lobbyDiff === snap.difficulty);
@@ -644,7 +780,9 @@ function syncHud(snap: HudSnapshot): void {
       leaderboardModalOpen ||
       codexModalOpen ||
       shareModalOpen ||
-      quizModalOpen
+      quizModalOpen ||
+      v3LabModalOpen ||
+      v3MediaModalOpen
   );
   overlayPause.classList.toggle('hidden', snap.phase !== 'paused');
   overlayGameOver.classList.toggle(
@@ -654,8 +792,210 @@ function syncHud(snap: HudSnapshot): void {
       leaderboardModalOpen ||
       codexModalOpen ||
       shareModalOpen ||
-      quizModalOpen
+      quizModalOpen ||
+      v3LabModalOpen ||
+      v3MediaModalOpen
   );
+
+  // ==================== 3.0 飛行中精巧 HUD（僅讀取 snap，絕不調用 engine） ====================
+  const isActivelyPlaying = snap.phase === 'playing' && snap.countdownSec === null;
+
+  // 1. 頂部新聞跑馬燈（優先序：鮑爾 > 對講機 > 財報雙岔路 > 實盤行情 > 台味名嘴）
+  let tickerBadge = '';
+  let tickerText = '';
+  if (isActivelyPlaying) {
+    if (snap.powellActive && snap.powellQuote) {
+      tickerBadge = snap.powellPivotSec > 0 ? '💰 降息' : `🏦 鮑爾 (${snap.powellHits}/3)`;
+      tickerText = snap.powellQuote;
+    } else if (snap.squawkHeadline) {
+      tickerBadge =
+        snap.squawkCountdownSec > 0
+          ? `📻 ${Math.ceil(snap.squawkCountdownSec)}s`
+          : '📻 異變';
+      tickerText = snap.squawkHeadline;
+    } else if (snap.earningsForkBanner) {
+      tickerBadge = '🎲 財報';
+      tickerText = snap.earningsForkBanner;
+    } else if (snap.liveTickerSymbol) {
+      const liveTag = snap.liveTickerStatus === 'LIVE' ? '📡 LIVE' : '📡 SIM';
+      tickerBadge = `${liveTag} ${snap.liveTickerSymbol}`;
+      tickerText =
+        snap.liveTickerPrice !== null
+          ? `實盤參考價 $${snap.liveTickerPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}・${snap.macroWeatherIcon} ${snap.macroWeatherLabel}`
+          : '連線實盤行情中…';
+    } else if (snap.customChartName) {
+      tickerBadge = '📸 套牢圖';
+      tickerText = `正在飛行自訂地獄線：${snap.customChartName}`;
+    } else if (snap.rivalGhostName) {
+      tickerBadge = snap.rivalGhostAvenged ? '🧋 已打臉' : '👻 踢館';
+      tickerText = snap.rivalGhostAvenged
+        ? `你已成功反超宿敵 ${snap.rivalGhostName}！結算可領珍奶討債證書！`
+        : `正在追擊宿敵影分身：${snap.rivalGhostName}`;
+    } else if (snap.anchorTickerText) {
+      tickerBadge = '📺 名嘴';
+      tickerText = snap.anchorTickerText;
+    }
+  }
+  v3NewsTicker.classList.toggle('hidden', !tickerText);
+  if (tickerText) {
+    v3NewsTickerBadge.textContent = tickerBadge;
+    v3NewsTickerText.textContent = tickerText;
+  }
+
+  // 2. 1x~100x 槓桿拉桿
+  const showLevBar =
+    isActivelyPlaying &&
+    !snap.spectatingName &&
+    snap.v3LabConfig.enableLeverageSlider &&
+    !snap.coPilotActive;
+  v3LeverageBar.classList.toggle('hidden', !showLevBar);
+  if (showLevBar) {
+    v3LeverageBar.querySelectorAll<HTMLButtonElement>('.lev-btn').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.lev) === snap.leverageTier);
+    });
+    v3LevStatus.textContent = snap.leverageWolfAura
+      ? '🐺 華爾街之狼!'
+      : snap.leverageSlippingDown
+        ? '⏳ 滑價中'
+        : snap.shortInvertActive
+          ? `🙃 做空 ${snap.shortMarginCallSec.toFixed(1)}s`
+          : '';
+  }
+
+  // 3. 雙人連帶保證船控制列
+  const showCoPilot = isActivelyPlaying && snap.coPilotActive && !snap.spectatingName;
+  v3CopilotBar.classList.toggle('hidden', !showCoPilot);
+  if (showCoPilot) {
+    v3CopilotRole.textContent =
+      snap.coPilotRole === 'leverager' ? '⛓️ 槓桿手' : '⛓️ 連帶船';
+    v3CopilotBar.querySelectorAll<HTMLButtonElement>('.copilot-lev-btn').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.cplev) === snap.coPilotLeverage);
+    });
+    btnCopilotInsurance.disabled = snap.coPilotHasInsurance;
+    btnCopilotInsurance.textContent = snap.coPilotHasInsurance ? '🛡️ 保險生效中' : '🛡️ 啟動保險';
+  }
+
+  // 4. 盤中內鬼狼人殺 HUD 與技能列
+  const moleHud = snap.moleHud;
+  const showMoleBar = isActivelyPlaying && snap.moleActive && Boolean(moleHud);
+  v3MoleBar.classList.toggle('hidden', !showMoleBar);
+  if (showMoleBar && moleHud) {
+    const isMole = moleHud.viewerRole === 'insider_mole';
+    v3MoleRole.textContent = isMole ? '🕵️ 你是主力內鬼' : '🐂 你是多頭散戶';
+    v3MoleCap.textContent = `市值 ${Math.floor(moleHud.teamMarketCap)}/${moleHud.targetMarketCap}`;
+    v3MoleActions.classList.toggle('hidden', !isMole);
+    if (isMole) {
+      const cd = moleHud.sabotageCooldownSec;
+      const disabled = cd > 0;
+      btnMoleSabotageCrash.disabled = disabled;
+      btnMoleSabotageFake.disabled = disabled;
+      btnMoleSabotageCrash.textContent = disabled ? `💣 閃崩 (${Math.ceil(cd)}s)` : '💣 偷襲閃崩';
+      btnMoleSabotageFake.textContent = disabled ? `🎭 假突破 (${Math.ceil(cd)}s)` : '🎭 假突破';
+    }
+  }
+
+  // 5. Roguelike 契約三選一彈窗
+  const showRoguelike =
+    snap.phase === 'playing' &&
+    snap.roguelikeDraftPending &&
+    snap.roguelikeDraftChoices.length > 0;
+  overlayRoguelike.classList.toggle('hidden', !showRoguelike);
+  if (showRoguelike) {
+    const sig = snap.roguelikeDraftChoices.map((c) => c.id).join('|');
+    if (sig !== lastRoguelikeSignature) {
+      lastRoguelikeSignature = sig;
+      roguelikeChoicesEl.innerHTML = snap.roguelikeDraftChoices
+        .map(
+          (c) => `
+            <button type="button" class="roguelike-choice-card" data-contract-id="${c.id}" style="border-color:${c.themeColor}">
+              <div class="rg-choice-head">
+                <span>${c.icon} ${escapeHtml(c.name)}</span>
+                <span class="lb-pill" style="color:${c.themeColor}">${c.rarity.toUpperCase()}</span>
+              </div>
+              <div class="rg-choice-buff">✦ 強化：${escapeHtml(c.buffDesc)}</div>
+              <div class="rg-choice-drawback">⚠ 副作用：${escapeHtml(c.drawbackDesc)}</div>
+            </button>
+          `
+        )
+        .join('');
+    }
+  } else {
+    lastRoguelikeSignature = '';
+  }
+
+  // 6. 緊急股東大會投票彈窗
+  const showMoleMeeting =
+    snap.phase === 'playing' && Boolean(moleHud && moleHud.meeting.active);
+  overlayMoleMeeting.classList.toggle('hidden', !showMoleMeeting);
+  if (showMoleMeeting && moleHud) {
+    moleMeetingTitle.textContent = `第 ${moleHud.meeting.meetingNumber} 次緊急股東大會`;
+    moleMeetingTimer.textContent = `剩餘 ${Math.max(0, Math.ceil(moleHud.meeting.remainingSec))} 秒`;
+    const candidates = moleHud.participants.filter((p) => p.alive && !p.ejected);
+    const votedTarget = moleHud.meeting.votes[snap.selfId] ?? moleHud.meeting.votes.local ?? '';
+    const sig = `${moleHud.meeting.meetingNumber}|${votedTarget}|${candidates.map((c) => c.id).join(',')}`;
+    if (sig !== lastMoleMeetingSignature) {
+      lastMoleMeetingSignature = sig;
+      moleMeetingList.innerHTML = candidates
+        .map(
+          (p) => `
+            <button type="button" class="mole-vote-btn" data-vote-id="${p.id}" ${votedTarget ? 'disabled' : ''}>
+              <span>${escapeHtml(p.name)}${p.id === snap.selfId || p.id === 'local' ? '（你）' : ''}</span>
+              <span class="lb-pill">${votedTarget === p.id ? '✓ 已投他' : '投票踢出'}</span>
+            </button>
+          `
+        )
+        .join('');
+      btnMoleVoteSkip.disabled = Boolean(votedTarget);
+    }
+  } else {
+    lastMoleMeetingSignature = '';
+  }
+
+  // 7. 華爾街地下盤口（多人淘汰觀戰時）
+  const showBetting =
+    snap.mode === 'multi' && snap.phase === 'playing' && Boolean(snap.spectatingName);
+  v3BettingPanel.classList.toggle('hidden', !showBetting);
+  if (showBetting) {
+    v3BetChips.textContent = `${snap.spectatorChips.toLocaleString()} 籌碼`;
+    v3BetSnipeStatus.classList.toggle('hidden', !snap.activeSpotlightTargetName);
+    if (snap.activeSpotlightTargetName) {
+      v3BetSnipeStatus.textContent = `🔦 證交所聚光燈正鎖定：${snap.activeSpotlightTargetName}`;
+    }
+    const aliveTargets = snap.liveStandings.filter((m) => m.alive && m.id !== snap.selfId);
+    const betSig = `${snap.spectatorChips}|${aliveTargets.map((m) => m.id).join(',')}`;
+    if (betSig !== lastBetRenderSignature) {
+      lastBetRenderSignature = betSig;
+      v3BetTargets.innerHTML =
+        aliveTargets.length === 0
+          ? '<div class="v3-sensor-sub">等待本局結算…</div>'
+          : aliveTargets
+              .map(
+                (m) => `
+                  <div class="v3-bet-row">
+                    <span>${escapeHtml(m.name)}</span>
+                    <div class="v3-bet-btns">
+                      <button type="button" class="v3-bet-action-btn" data-bet-crash="${m.id}">押爆倉 200</button>
+                      <button type="button" class="v3-bet-action-btn" data-bet-snipe="${m.id}">🔦 狙擊 250</button>
+                    </div>
+                  </div>
+                `
+              )
+              .join('');
+    }
+  } else {
+    lastBetRenderSignature = '';
+  }
+
+  // 8. 體感麥克風即時音量條同步
+  if (v3LabModalOpen) {
+    sensorMicMeterFill.style.width = `${Math.round(Math.min(1, snap.micVolume) * 100)}%`;
+    btnSensorMic.classList.toggle('active', snap.micModeActive);
+    btnSensorMic.textContent = snap.micModeActive ? '收音中' : '未啟用';
+    btnSensorTilt.classList.toggle('active', snap.tiltModeActive);
+    btnSensorTilt.textContent = snap.tiltModeActive ? '已啟用' : '未啟用';
+    btnSensorVoice.classList.toggle('active', snap.v3LabConfig.enableVoiceComments);
+    btnSensorVoice.textContent = snap.v3LabConfig.enableVoiceComments ? '已開啟' : '已關閉';
+  }
 
   // 暫停按鈕在多人模式下隱藏
   btnPause.classList.toggle('hidden', snap.mode === 'multi');
@@ -663,6 +1003,15 @@ function syncHud(snap: HudSnapshot): void {
   syncAudioButtons(snap.bgmEnabled, snap.sfxEnabled);
 
   if (snap.phase === 'gameover') {
+    const sessionKey = `${snap.score}|${snap.elapsedSec.toFixed(1)}|${snap.hitReason}`;
+    if (sessionKey !== lastGameOverSessionKey) {
+      lastGameOverSessionKey = sessionKey;
+      inputGoEpitaph.value = '';
+      btnGoPlantTombstone.disabled = false;
+      btnGoPlantTombstone.textContent = '立碑';
+      goTombstoneFeedback.classList.add('hidden');
+      btnGoGhostLink.textContent = '👻 踢館連結';
+    }
     const isMulti = snap.mode === 'multi';
     const sc = snap.runKind === 'scenario' && snap.scenarioId ? SCENARIO_MAP[snap.scenarioId] : null;
     goBadge.textContent = isMulti
@@ -1051,10 +1400,144 @@ function openSkinsModal(from: 'start' | 'lobby'): void {
   overlayStart.classList.add('hidden');
   overlayLobby.classList.add('hidden');
   overlaySkins.classList.remove('hidden');
+  switchSkinsTab('wardrobe');
   updateSkinDetailPanel(engine.getSkinId());
   renderSkinGrid();
   startSkinStageLoop();
 }
+
+function switchSkinsTab(tab: SkinsTabKey): void {
+  document.querySelectorAll<HTMLButtonElement>('.skins-top-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.skinsTab === tab);
+  });
+  skinsPanelWardrobe.classList.toggle('hidden', tab !== 'wardrobe');
+  skinsPanelHq.classList.toggle('hidden', tab !== 'hq');
+  if (tab === 'hq') {
+    renderTycoonHqPanel();
+  }
+}
+
+function renderTycoonHqPanel(): void {
+  const hqState = engine.getTycoonHqState();
+  const levelInfo = engine.getTycoonHqLevelInfo();
+  const pending = engine.getPendingOfflineDividends();
+
+  const nextHint = levelInfo.next
+    ? `下一階 ${levelInfo.next.icon} ${levelInfo.next.name}（需總資產 $${levelInfo.next.minNetWorth.toLocaleString()}）`
+    : '已達最高跨星球總部等級！';
+
+  hqSummaryCard.innerHTML = `
+    <div class="hq-summary-top">
+      <span class="hq-level-name">${levelInfo.current.icon} ${escapeHtml(levelInfo.current.name)}</span>
+      <span class="mono hq-cash-val">$${hqState.cashUsd.toLocaleString()}</span>
+    </div>
+    <div class="hq-summary-meta">
+      <span>累計淨值 $${levelInfo.netWorth.toLocaleString()}</span>
+      <span>股息率 $${levelInfo.hourlyDividend.toLocaleString()}/hr</span>
+    </div>
+    <div class="hq-summary-meta">
+      <span>${escapeHtml(nextHint)}</span>
+    </div>
+    <button id="btn-hq-claim-dividends" type="button" class="hq-claim-btn" ${pending.amount <= 0 ? 'disabled' : ''}>
+      ${pending.amount > 0 ? `💰 一鍵領取離線股息 +$${pending.amount.toLocaleString()}（${pending.elapsedHours}h）` : '💰 離線股息累積中（每小時持續生息）'}
+    </button>
+  `;
+
+  const claimBtn = document.getElementById('btn-hq-claim-dividends');
+  claimBtn?.addEventListener('click', () => {
+    const res = engine.claimOfflineDividends();
+    if (res.claimed > 0) {
+      showAchievementToast([`領取離線股息 +$${res.claimed.toLocaleString()} USD`]);
+    }
+    renderTycoonHqPanel();
+  });
+
+  hqDecorGrid.innerHTML = HQ_DECOR_CATALOG.map((d) => {
+    const owned = hqState.ownedDecorIds.includes(d.id);
+    const canAfford = hqState.cashUsd >= d.price;
+    return `
+      <div class="hq-item-card ${owned ? 'owned' : ''}">
+        <div>
+          <div class="hq-item-name">${d.icon} ${escapeHtml(d.name)}</div>
+          <div class="hq-item-desc">${escapeHtml(d.description)}</div>
+        </div>
+        <button type="button" class="hq-buy-btn ${owned ? 'equipped' : ''}" data-hq-decor="${d.id}" ${owned || !canAfford ? 'disabled' : ''}>
+          ${owned ? '✓ 已擺放於背景' : `購買 $${d.price.toLocaleString()}`}
+        </button>
+      </div>
+    `;
+  }).join('');
+
+  hqTrailGrid.innerHTML = ROCKET_TRAIL_CATALOG.map((t) => {
+    const owned = hqState.ownedTrailIds.includes(t.id);
+    const equipped = hqState.equippedTrailId === t.id;
+    const canAfford = hqState.cashUsd >= t.price;
+    return `
+      <div class="hq-item-card ${owned ? 'owned' : ''} ${equipped ? 'equipped' : ''}">
+        <div>
+          <div class="hq-item-name">${t.icon} ${escapeHtml(t.name)}</div>
+          <div class="hq-item-desc">${escapeHtml(t.description)}</div>
+        </div>
+        <button type="button" class="hq-buy-btn ${equipped ? 'equipped' : ''}" data-hq-trail="${t.id}" ${!owned && !canAfford ? 'disabled' : ''}>
+          ${equipped ? '✓ 裝備中' : owned ? '點擊裝備' : `解鎖 $${t.price.toLocaleString()}`}
+        </button>
+      </div>
+    `;
+  }).join('');
+
+  hqSoundGrid.innerHTML = ENGINE_SOUND_CATALOG.map((s) => {
+    const owned = hqState.ownedEngineSoundIds.includes(s.id);
+    const equipped = hqState.equippedEngineSoundId === s.id;
+    const canAfford = hqState.cashUsd >= s.price;
+    return `
+      <div class="hq-item-card ${owned ? 'owned' : ''} ${equipped ? 'equipped' : ''}">
+        <div>
+          <div class="hq-item-name">${s.icon} ${escapeHtml(s.name)}</div>
+          <div class="hq-item-desc">${escapeHtml(s.description)}</div>
+        </div>
+        <button type="button" class="hq-buy-btn ${equipped ? 'equipped' : ''}" data-hq-sound="${s.id}" ${!owned && !canAfford ? 'disabled' : ''}>
+          ${equipped ? '✓ 使用中' : owned ? '點擊套用' : `解鎖 $${s.price.toLocaleString()}`}
+        </button>
+      </div>
+    `;
+  }).join('');
+
+  hqDecorGrid.querySelectorAll<HTMLButtonElement>('[data-hq-decor]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.hqDecor as HqDecorId | undefined;
+      if (!id) return;
+      engine.buyHqDecor(id);
+      renderTycoonHqPanel();
+    });
+  });
+
+  hqTrailGrid.querySelectorAll<HTMLButtonElement>('[data-hq-trail]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.hqTrail as RocketTrailStyleId | undefined;
+      if (!id) return;
+      engine.buyOrEquipTrail(id);
+      renderTycoonHqPanel();
+    });
+  });
+
+  hqSoundGrid.querySelectorAll<HTMLButtonElement>('[data-hq-sound]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.hqSound as EngineSoundStyleId | undefined;
+      if (!id) return;
+      engine.buyOrEquipEngineSound(id);
+      renderTycoonHqPanel();
+    });
+  });
+}
+
+document.querySelectorAll<HTMLButtonElement>('.skins-top-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.skinsTab as SkinsTabKey | undefined;
+    if (!tab) return;
+    engine.playUiClick();
+    switchSkinsTab(tab);
+  });
+});
 
 function closeSkinsModal(): void {
   engine.playUiClick();
@@ -1616,7 +2099,7 @@ btnCopyInvite.addEventListener('click', async () => {
 btnMarketTheme.addEventListener('click', () => engine.toggleMarketTheme());
 btnStartMarketTheme.addEventListener('click', () => engine.toggleMarketTheme());
 
-// 綁定首頁 3 模式 Tab（經典 / 每日挑戰 / 歷史戰役）
+// 綁定首頁 4 模式 Tab（經典 / 每日 / 歷史 / 3.0）
 dailyDateLabel.textContent = getTodayDailyDateKey();
 const modeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-tab[data-run-tab]'));
 const scenarioBtns = Array.from(
@@ -1627,12 +2110,15 @@ function syncStartModePanels(): void {
   panelModeClassic.classList.toggle('hidden', selectedRunTab !== 'classic');
   panelModeDaily.classList.toggle('hidden', selectedRunTab !== 'daily');
   panelModeScenario.classList.toggle('hidden', selectedRunTab !== 'scenario');
+  panelModeLab.classList.toggle('hidden', selectedRunTab !== 'lab');
 
   if (selectedRunTab === 'daily') {
     btnStartLabel.textContent = '📅 啟動今日統一挑戰盤';
   } else if (selectedRunTab === 'scenario') {
     const sc = SCENARIO_MAP[selectedScenarioId];
     btnStartLabel.textContent = `${sc.icon} 挑戰：${sc.shortName}`;
+  } else if (selectedRunTab === 'lab') {
+    btnStartLabel.textContent = '🧪 開啟 3.0 狂想實驗室';
   } else {
     btnStartLabel.textContent = '啟動火箭・單人開飛';
   }
@@ -1640,7 +2126,7 @@ function syncStartModePanels(): void {
 
 modeTabs.forEach((tab) => {
   tab.addEventListener('click', () => {
-    const next = tab.dataset.runTab as RunKind | undefined;
+    const next = tab.dataset.runTab as StartTabKey | undefined;
     if (!next) return;
     engine.playUiClick();
     selectedRunTab = next;
@@ -1660,12 +2146,15 @@ scenarioBtns.forEach((btn) => {
   });
 });
 
-// 綁定多人大亂鬥開關與即時表情按鈕
-btnLobbyBrawl.addEventListener('click', () => {
-  if (btnLobbyBrawl.disabled) return;
-  engine.playUiClick();
-  const next = !engine.getRoomSnapshot().brawlMode;
-  engine.setMultiplayerBrawlMode(next);
+// 綁定多人派對 3 模式切換（互整大亂鬥 / 雙人連帶船 / 內鬼狼人殺）
+lobbyPartyModes.querySelectorAll<HTMLButtonElement>('.party-mode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (btn.disabled) return;
+    const mode = btn.dataset.partyMode as MultiPartyMode | undefined;
+    if (!mode) return;
+    engine.playUiClick();
+    engine.setMultiplayerPartyMode(mode);
+  });
 });
 
 multiEmoteBar.querySelectorAll<HTMLButtonElement>('.emote-btn').forEach((btn) => {
@@ -1678,6 +2167,603 @@ multiEmoteBar.querySelectorAll<HTMLButtonElement>('.emote-btn').forEach((btn) =>
   });
 });
 
+// ==================== 3.0 狂想實驗室彈窗＆體感＆實盤＆套牢照妖鏡 ====================
+
+function syncV3LabTogglesUi(): void {
+  const cfg = engine.getV3LabConfig();
+  document.querySelectorAll<HTMLButtonElement>('.v3-toggle-btn[data-lab-key]').forEach((btn) => {
+    const key = btn.dataset.labKey as keyof V3LabConfig | undefined;
+    if (!key) return;
+    btn.classList.toggle('active', Boolean(cfg[key]));
+  });
+  btnSensorVoice.classList.toggle('active', cfg.enableVoiceComments);
+  btnSensorVoice.textContent = cfg.enableVoiceComments ? '已開啟' : '已關閉';
+}
+
+function switchV3LabTab(tab: V3LabTabKey): void {
+  document.querySelectorAll<HTMLButtonElement>('.v3-lab-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.labTab === tab);
+  });
+  v3LabPanelGameplay.classList.toggle('hidden', tab !== 'gameplay');
+  v3LabPanelMarket.classList.toggle('hidden', tab !== 'market');
+  v3LabPanelSensors.classList.toggle('hidden', tab !== 'sensors');
+}
+
+function openV3LabModal(tab: V3LabTabKey = 'gameplay'): void {
+  engine.playUiClick();
+  v3LabModalOpen = true;
+  overlayStart.classList.add('hidden');
+  overlayV3Lab.classList.remove('hidden');
+  switchV3LabTab(tab);
+  syncV3LabTogglesUi();
+  drawSnapCurvePreview();
+}
+
+function closeV3LabModal(): void {
+  engine.playUiClick();
+  v3LabModalOpen = false;
+  overlayV3Lab.classList.add('hidden');
+  if (lastKnownPhase === 'menu') {
+    overlayStart.classList.remove('hidden');
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>('.v3-lab-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.labTab as V3LabTabKey | undefined;
+    if (!tab) return;
+    engine.playUiClick();
+    switchV3LabTab(tab);
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>('.v3-toggle-btn[data-lab-key]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.labKey as keyof V3LabConfig | undefined;
+    if (!key) return;
+    engine.playUiClick();
+    const cur = engine.getV3LabConfig();
+    engine.setV3LabConfig({ [key]: !cur[key] });
+    syncV3LabTogglesUi();
+  });
+});
+
+const ALL_V3_CHAOS_CONFIG: Partial<V3LabConfig> = {
+  enablePowellBoss: true,
+  enableShortInvert: true,
+  enableLeverageSlider: true,
+  enableEtfFleet: true,
+  enableEarningsFork: true,
+  enableRoguelike: true,
+  enableTombstones: true,
+  enableAnchorNews: true,
+  enableSquawkBox: true,
+  enableMacroWeather: true,
+};
+
+btnLabEnableAll.addEventListener('click', () => {
+  engine.playUiClick();
+  engine.setV3LabConfig(ALL_V3_CHAOS_CONFIG);
+  syncV3LabTogglesUi();
+});
+
+btnLabReset.addEventListener('click', () => {
+  engine.playUiClick();
+  engine.resetV3LabConfig();
+  syncV3LabTogglesUi();
+});
+
+btnLabStartRun.addEventListener('click', () => {
+  const saved = engine.setPlayerName(inputStartName.value);
+  syncNameInputs(saved);
+  v3LabModalOpen = false;
+  overlayV3Lab.classList.add('hidden');
+  engine.playUiClick();
+  engine.startLabGame(undefined, false);
+});
+
+btnLabDemoCopilot.addEventListener('click', () => {
+  v3LabModalOpen = false;
+  overlayV3Lab.classList.add('hidden');
+  engine.playUiClick();
+  engine.startCoPilotDemoGame('pilot', false);
+});
+
+btnLabDemoMole.addEventListener('click', () => {
+  v3LabModalOpen = false;
+  overlayV3Lab.classList.add('hidden');
+  engine.playUiClick();
+  engine.startInsiderMoleGame(false);
+});
+
+btnV3LabClose.addEventListener('click', closeV3LabModal);
+
+// 首頁 🧪 3.0 快捷 4 按鈕
+btnLabQuickLive.addEventListener('click', () => {
+  const saved = engine.setPlayerName(inputStartName.value);
+  syncNameInputs(saved);
+  engine.playUiClick();
+  engine.startLiveTickerGame('BTCUSDT', false);
+});
+btnLabQuickSnap.addEventListener('click', () => openV3LabModal('market'));
+btnLabQuickOpen.addEventListener('click', () => openV3LabModal('gameplay'));
+btnLabQuickAll.addEventListener('click', () => {
+  const saved = engine.setPlayerName(inputStartName.value);
+  syncNameInputs(saved);
+  engine.playUiClick();
+  engine.startLabGame(ALL_V3_CHAOS_CONFIG, false);
+});
+
+// Tab 2：實盤天梯 5 大標的直連啟動
+document.querySelectorAll<HTMLButtonElement>('.v3-ticker-btn[data-ticker]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const sym = btn.dataset.ticker as LiveTickerSymbol | undefined;
+    if (!sym) return;
+    const saved = engine.setPlayerName(inputStartName.value);
+    syncNameInputs(saved);
+    v3LabModalOpen = false;
+    overlayV3Lab.classList.add('hidden');
+    engine.playUiClick();
+    engine.startLiveTickerGame(sym, false);
+  });
+});
+
+// Tab 2：套牢照妖鏡（手繪＋圖片上傳解析＋URL 分享）
+function drawSnapCurvePreview(): void {
+  const ctx = snapDrawCanvas.getContext('2d');
+  if (!ctx) return;
+  const w = snapDrawCanvas.width;
+  const h = snapDrawCanvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // 格線
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x <= w; x += 42) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+  }
+  for (let y = 0; y <= h; y += 35) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+
+  if (activeCustomCurve && activeCustomCurve.samples.length >= 2) {
+    const samples = activeCustomCurve.samples;
+    ctx.strokeStyle = '#00ff88';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < samples.length; i++) {
+      const px = (i / (samples.length - 1)) * (w - 20) + 10;
+      const py = h * 0.5 - samples[i] * (h * 0.38);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // 標註最高套牢點與最大斷崖點
+    for (const mk of activeCustomCurve.markers) {
+      const mx = mk.normalizedX * (w - 20) + 10;
+      const my = h * 0.5 - mk.value * (h * 0.38);
+      ctx.fillStyle = mk.kind === 'baghold_peak' ? '#fbbf24' : '#ff3366';
+      ctx.beginPath();
+      ctx.arc(mx, my, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    btnSnapLaunch.disabled = false;
+    btnSnapCopyUrl.disabled = false;
+    snapChartStatus.textContent = `✓ 已解析【${activeCustomCurve.name}】（💀 套牢高點 #${activeCustomCurve.bagholdPeakIndex}・📉 斷崖點 #${activeCustomCurve.cliffDropIndex}）`;
+  } else if (handDrawPoints.length >= 2) {
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    handDrawPoints.forEach((pt, idx) => {
+      if (idx === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.stroke();
+  } else {
+    btnSnapLaunch.disabled = true;
+    btnSnapCopyUrl.disabled = true;
+  }
+}
+
+function getCanvasPoint(e: PointerEvent): Point2D {
+  const rect = snapDrawCanvas.getBoundingClientRect();
+  return {
+    x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * snapDrawCanvas.width,
+    y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * snapDrawCanvas.height,
+  };
+}
+
+snapDrawCanvas.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  isDrawingSnap = true;
+  activeCustomCurve = null;
+  handDrawPoints = [getCanvasPoint(e)];
+  drawSnapCurvePreview();
+});
+
+snapDrawCanvas.addEventListener('pointermove', (e) => {
+  if (!isDrawingSnap) return;
+  handDrawPoints.push(getCanvasPoint(e));
+  drawSnapCurvePreview();
+});
+
+function finishHandDraw(): void {
+  if (!isDrawingSnap) return;
+  isDrawingSnap = false;
+  if (handDrawPoints.length >= 4) {
+    activeCustomCurve = normalizeHandDrawnCurve(handDrawPoints, 64, '我的手繪地獄線');
+    drawSnapCurvePreview();
+  }
+}
+
+snapDrawCanvas.addEventListener('pointerup', finishHandDraw);
+snapDrawCanvas.addEventListener('pointerleave', finishHandDraw);
+
+btnSnapClear.addEventListener('click', () => {
+  engine.playUiClick();
+  activeCustomCurve = null;
+  handDrawPoints = [];
+  snapChartStatus.textContent = '在上方畫布由左往右畫一條走勢線，或上傳截圖即時解析套牢點！';
+  drawSnapCurvePreview();
+});
+
+inputSnapChartFile.addEventListener('change', () => {
+  const file = inputSnapChartFile.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const off = document.createElement('canvas');
+      const maxW = 320;
+      const scale = Math.min(1, maxW / Math.max(1, img.width));
+      off.width = Math.max(32, Math.round(img.width * scale));
+      off.height = Math.max(32, Math.round(img.height * scale));
+      const octx = off.getContext('2d');
+      if (!octx) return;
+      octx.drawImage(img, 0, 0, off.width, off.height);
+      const imgData = octx.getImageData(0, 0, off.width, off.height);
+      const shortName = file.name.replace(/\.[^.]+$/, '').slice(0, 16) || '截圖套牢圖';
+      activeCustomCurve = extractCurveFromImageData(imgData, 64, shortName);
+      drawSnapCurvePreview();
+    };
+    img.src = String(reader.result);
+  };
+  reader.readAsDataURL(file);
+  inputSnapChartFile.value = '';
+});
+
+btnSnapLaunch.addEventListener('click', () => {
+  if (!activeCustomCurve) return;
+  v3LabModalOpen = false;
+  overlayV3Lab.classList.add('hidden');
+  engine.playUiClick();
+  engine.startCustomChartGame(activeCustomCurve, false);
+});
+
+btnSnapCopyUrl.addEventListener('click', async () => {
+  if (!activeCustomCurve) return;
+  engine.playUiClick();
+  const code = encodeCustomChart(activeCustomCurve);
+  const url = `${window.location.origin}${window.location.pathname}?chart=${encodeURIComponent(code)}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    snapChartStatus.textContent = '✓ 已複製 ?chart= 分享連結！快丟給朋友挑戰你的套牢地獄線！';
+  } catch {
+    snapChartStatus.textContent = `請手動複製：${url}`;
+  }
+});
+
+// Tab 3：體感＆語音＆天象手動覆寫
+btnSensorMic.addEventListener('click', async () => {
+  engine.playUiClick();
+  const cur = engine.getSensorSnapshot();
+  if (cur.micEnabled) {
+    engine.disableMicControl();
+    sensorMicStatus.textContent = '已關閉麥克風吶喊模式。';
+    return;
+  }
+  const res = await engine.enableMicControl();
+  sensorMicStatus.textContent = res.ok
+    ? '✓ 麥克風收音已啟動！大喊即可讓火箭向上噴射！'
+    : res.error ?? '無法啟用麥克風。';
+});
+
+inputMicSens.addEventListener('input', () => {
+  engine.setMicSensitivity(Number(inputMicSens.value) / 100);
+});
+
+btnSensorTilt.addEventListener('click', async () => {
+  engine.playUiClick();
+  const cur = engine.getSensorSnapshot();
+  if (cur.tiltEnabled) {
+    engine.disableTiltControl();
+    sensorTiltStatus.textContent = '已關閉手機陀螺儀控盤。';
+    return;
+  }
+  const res = await engine.enableTiltControl();
+  sensorTiltStatus.textContent = res.ok
+    ? '✓ 陀螺儀已啟動！抬高手機即點火噴射！'
+    : res.error ?? '此裝置不支援陀螺儀。';
+});
+
+btnSensorVoice.addEventListener('click', () => {
+  engine.playUiClick();
+  const cur = engine.getV3LabConfig().enableVoiceComments;
+  engine.setV3LabConfig({ enableVoiceComments: !cur });
+  syncV3LabTogglesUi();
+});
+
+document.querySelectorAll<HTMLButtonElement>('.v3-weather-btn[data-weather]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const val = btn.dataset.weather;
+    if (!val) return;
+    engine.playUiClick();
+    document.querySelectorAll<HTMLButtonElement>('.v3-weather-btn').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    if (val === 'auto') {
+      engine.setMacroWeatherOverride(null);
+      return;
+    }
+    const kind = val as MacroWeatherKind;
+    const presetMap: Record<MacroWeatherKind, [number, number]> = {
+      BULL_FIREWORKS: [1.8, 68],
+      BEAR_CYBER_STORM: [-2.4, 22],
+      SIDEWAYS_FOG: [0.1, 50],
+      MANIA_METEORS: [3.6, 88],
+    };
+    const [chg, fg] = presetMap[kind];
+    engine.setMacroWeatherOverride(resolveMacroWeather(chg, fg));
+  });
+});
+
+// ==================== 飛行中 3.0 互動按鈕（阻止冒泡避免觸發畫布噴射） ====================
+
+v3LeverageBar.querySelectorAll<HTMLButtonElement>('.lev-btn').forEach((btn) => {
+  btn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const tier = Number(btn.dataset.lev) as LeverageTier;
+    if (tier) engine.setLeverageTier(tier);
+  });
+});
+
+v3CopilotBar.querySelectorAll<HTMLButtonElement>('.copilot-lev-btn').forEach((btn) => {
+  btn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const tier = Number(btn.dataset.cplev) as BondLeverageTier;
+    if (tier) engine.coPilotSetLeverage(tier);
+  });
+});
+
+btnCopilotInsurance.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  engine.coPilotActivateInsurance();
+});
+
+btnMoleSabotageCrash.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  engine.triggerMoleSabotage('STEALTH_CRASH');
+});
+
+btnMoleSabotageFake.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  engine.triggerMoleSabotage('FAKE_BREAKOUT');
+});
+
+roguelikeChoicesEl.addEventListener('click', (e) => {
+  const target = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-contract-id]');
+  const id = target?.dataset.contractId as ContractId | undefined;
+  if (id) {
+    engine.pickRoguelikeContract(id);
+  }
+});
+
+moleMeetingList.addEventListener('click', (e) => {
+  const target = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-vote-id]');
+  const voteId = target?.dataset.voteId;
+  if (voteId) {
+    engine.castMoleVote(voteId);
+  }
+});
+
+btnMoleVoteSkip.addEventListener('click', () => {
+  engine.castMoleVote('skip');
+});
+
+v3BetTargets.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  const crashBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-bet-crash]');
+  if (crashBtn?.dataset.betCrash) {
+    engine.placeSpectatorBet(crashBtn.dataset.betCrash, 200);
+    return;
+  }
+  const snipeBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-bet-snipe]');
+  if (snipeBtn?.dataset.betSnipe) {
+    engine.fundSpotlightSnipe(snipeBtn.dataset.betSnipe, 250);
+  }
+});
+
+// ==================== 結算 3.0 神器（立碑 / 3秒鬼畜回放 / 對帳單 / 踢館連結） ====================
+
+btnGoPlantTombstone.addEventListener('click', async () => {
+  engine.playUiClick();
+  const text = inputGoEpitaph.value.trim() || '我以為還會漲…';
+  btnGoPlantTombstone.disabled = true;
+  btnGoPlantTombstone.textContent = '立碑中…';
+  const entry = await engine.plantLocalTombstone(text);
+  btnGoPlantTombstone.textContent = '✓ 已立碑';
+  goTombstoneFeedback.textContent = `🪦 已在賽道座標立下遺言：「${entry.epitaph}」，之後飛過都能踩碑上香！`;
+  goTombstoneFeedback.classList.remove('hidden');
+});
+
+function stopV3ReplayLoop(): void {
+  if (v3ReplayRafId !== null) {
+    cancelAnimationFrame(v3ReplayRafId);
+    v3ReplayRafId = null;
+  }
+}
+
+function renderV3MediaTab(tab: V3MediaTabKey): void {
+  currentV3MediaTab = tab;
+  stopV3ReplayLoop();
+
+  document.querySelectorAll<HTMLButtonElement>('.v3-media-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mediaTab === tab);
+  });
+
+  if (tab === 'replay') {
+    v3MediaCanvas.width = 540;
+    v3MediaCanvas.height = 340;
+    v3MediaHint.textContent = '🎬 正在循環播放死前最後 3 秒慢動作鬼畜爆倉快訊！';
+    const startMs = performance.now();
+    const tick = (now: number) => {
+      if (!v3MediaModalOpen || currentV3MediaTab !== 'replay') {
+        v3ReplayRafId = null;
+        return;
+      }
+      const ctx = v3MediaCanvas.getContext('2d');
+      if (ctx) {
+        engine.renderCrashReplayFrame(ctx, 540, 340, (now - startMs) / 1000);
+      }
+      v3ReplayRafId = requestAnimationFrame(tick);
+    };
+    v3ReplayRafId = requestAnimationFrame(tick);
+    return;
+  }
+
+  if (tab === 'receipt') {
+    stopV3ReplayLoop();
+    const receipt =
+      engine.getLastWhatIfReceipt() ??
+      (lastHudSnapshot
+        ? computeWhatIfReceipt(
+            lastHudSnapshot.score,
+            lastHudSnapshot.peakPrice,
+            lastHudSnapshot.elapsedSec
+          )
+        : computeWhatIfReceipt(0, 100, 0));
+    renderThermalReceiptCanvas(v3MediaCanvas, receipt);
+    v3MediaHint.textContent = '🧾 平行時空券商對帳單已生成！';
+    return;
+  }
+
+  if (tab === 'margin_call' && lastHudSnapshot) {
+    renderMarginCallNoticeCanvas(v3MediaCanvas, {
+      playerName: lastHudSnapshot.playerName,
+      score: lastHudSnapshot.score,
+      peakPrice: lastHudSnapshot.peakPrice,
+      finalPrice: lastHudSnapshot.price,
+      elapsedSec: lastHudSnapshot.elapsedSec,
+      hitReason: lastHudSnapshot.hitReason || '追高撞頂・爆倉出局',
+      anchorRoast: lastHudSnapshot.anchorTickerText || '老師早就叫你不要追高，哩嘛幫幫忙！',
+      leverageUsed: lastHudSnapshot.leverageTier,
+      dateText: formatRecordDateTime(new Date().toISOString()),
+    });
+    v3MediaHint.textContent = '⚠️ 券商違約交割追繳保證金通知單（純屬娛樂）已生成！';
+    return;
+  }
+
+  if (tab === 'breakup') {
+    const summary = engine.getLastBreakupContract();
+    if (summary) {
+      renderBreakupContractCanvas(v3MediaCanvas, summary);
+      v3MediaHint.textContent = '💔 雙人連帶保證船《爆倉絕交協議書》已生成，快甩進群組公審豬隊友！';
+    }
+    return;
+  }
+
+  if (tab === 'boba' && lastHudSnapshot) {
+    const runner = engine.getRivalGhostRunner();
+    if (runner) {
+      const rec = runner.getRecording();
+      renderBobaRevengeCertificateCanvas(v3MediaCanvas, {
+        challengerName: lastHudSnapshot.playerName,
+        challengerScore: lastHudSnapshot.score,
+        rivalName: rec.playerName,
+        rivalScore: rec.finalScore,
+        rivalSkinId: rec.skinId,
+        rivalTaunt: rec.taunt,
+        bobaCupsOwed: Math.max(1, Math.ceil((lastHudSnapshot.score - rec.finalScore) / 300)),
+        dateText: formatRecordDateTime(new Date().toISOString()),
+      });
+      v3MediaHint.textContent = '🧋 珍奶討債打臉證書已生成，馬上貼給宿敵逼他買單！';
+    }
+  }
+}
+
+function openV3MediaModal(initialTab: V3MediaTabKey): void {
+  engine.playUiClick();
+  v3MediaModalOpen = true;
+  overlayGameOver.classList.add('hidden');
+  overlayV3Media.classList.remove('hidden');
+
+  const hasBreakup = Boolean(engine.getLastBreakupContract());
+  const hasBoba = Boolean(lastHudSnapshot?.rivalGhostAvenged && engine.getRivalGhostRunner());
+  const breakupTabBtn = document.querySelector<HTMLButtonElement>('.v3-media-tab[data-media-tab="breakup"]');
+  const bobaTabBtn = document.querySelector<HTMLButtonElement>('.v3-media-tab[data-media-tab="boba"]');
+  breakupTabBtn?.classList.toggle('hidden', !hasBreakup);
+  bobaTabBtn?.classList.toggle('hidden', !hasBoba);
+
+  renderV3MediaTab(initialTab);
+}
+
+function closeV3MediaModal(): void {
+  engine.playUiClick();
+  stopV3ReplayLoop();
+  v3MediaModalOpen = false;
+  overlayV3Media.classList.add('hidden');
+  if (lastKnownPhase === 'gameover') {
+    overlayGameOver.classList.remove('hidden');
+  }
+}
+
+document.querySelectorAll<HTMLButtonElement>('.v3-media-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.mediaTab as V3MediaTabKey | undefined;
+    if (!tab) return;
+    engine.playUiClick();
+    renderV3MediaTab(tab);
+  });
+});
+
+btnGoReplay.addEventListener('click', () => openV3MediaModal('replay'));
+btnGoReceipt.addEventListener('click', () => openV3MediaModal('receipt'));
+btnV3MediaClose.addEventListener('click', closeV3MediaModal);
+
+btnV3MediaDownload.addEventListener('click', () => {
+  engine.playUiClick();
+  const a = document.createElement('a');
+  a.href = v3MediaCanvas.toDataURL('image/png');
+  a.download = `stock-rocket-${currentV3MediaTab}.png`;
+  a.click();
+  v3MediaHint.textContent = '✓ 已下載 PNG 圖片！快傳到 Threads／IG／LINE 群組炫耀！';
+});
+
+btnGoGhostLink.addEventListener('click', async () => {
+  engine.playUiClick();
+  const url = engine.buildLastRivalChallengeUrl('敢不敢超過我的影分身？');
+  if (!url) {
+    btnGoGhostLink.textContent = '無單人軌跡';
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    btnGoGhostLink.textContent = '✓ 已複製踢館連結！';
+    setTimeout(() => {
+      btnGoGhostLink.textContent = '👻 踢館連結';
+    }, 2200);
+  } catch {
+    goTombstoneFeedback.textContent = `踢館連結：${url}`;
+    goTombstoneFeedback.classList.remove('hidden');
+  }
+});
+
 // 綁定核心遊戲控制按鈕
 btnStart.addEventListener('click', () => {
   const saved = engine.setPlayerName(inputStartName.value);
@@ -1687,6 +2773,8 @@ btnStart.addEventListener('click', () => {
     engine.startDailyChallenge(false);
   } else if (selectedRunTab === 'scenario') {
     engine.startScenarioGame(selectedScenarioId, false);
+  } else if (selectedRunTab === 'lab') {
+    openV3LabModal('gameplay');
   } else {
     engine.startNewGame(false);
   }
@@ -1715,8 +2803,19 @@ btnMenu.addEventListener('click', () => {
 btnBgm.addEventListener('click', () => engine.toggleBgm());
 btnSfx.addEventListener('click', () => engine.toggleSfx());
 
-// 若網址帶有 ?room=XXXXX 邀請參數，自動開啟加入房間視窗
+// URL 啟動參數自動偵測（?room= 邀請房 / ?ghost= 宿敵踢館 / ?chart= 套牢地獄圖）
 const inviteCode = getInviteRoomCodeFromUrl();
+const urlGhost = getRivalGhostFromUrl(window.location.search);
+const urlChartParam = new URLSearchParams(window.location.search).get('chart');
+const urlChart = urlChartParam ? decodeCustomChart(urlChartParam) : null;
+
 if (inviteCode) {
   openLobbyModal(inviteCode);
+} else if (urlGhost) {
+  showAchievementToast([`👻 宿敵 ${urlGhost.playerName} 踢館挑戰載入成功！`]);
+  engine.startRivalGhostChallenge(urlGhost, false);
+} else if (urlChart) {
+  activeCustomCurve = urlChart;
+  showAchievementToast([`📸 好友套牢地獄線【${urlChart.name}】載入成功！`]);
+  engine.startCustomChartGame(urlChart, false);
 }

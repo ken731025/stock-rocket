@@ -17,6 +17,42 @@ import type {
   TrackPoint,
   TrackSample,
 } from './types';
+import { drawPowellBoss, type PowellBossState } from './v3/bossPowell';
+import { drawCoPilotTether, type BondLeverageTier } from './v3/coPilotBond';
+import { drawEarningsFork, type EarningsForkInstance } from './v3/earningsFork';
+import { drawEtfFleet, type EtfShipState } from './v3/etfFleet';
+import { drawLeverageAura, type LeverageState } from './v3/leverageSlider';
+import { drawMacroWeather, type MacroWeatherState } from './v3/macroWeatherReceipt';
+import type { RivalGhostRunner } from './v3/rivalGhost';
+import { drawRoguelikeEffects, type RoguelikeManager } from './v3/roguelikeContracts';
+import { drawShortInvertPortals, type ShortInvertState } from './v3/shortInvert';
+import { drawTombstones, type TombstoneEntry } from './v3/tombstones';
+import { drawHqBackgroundAccent, type HqDecorId } from './v3/tycoonHq';
+import {
+  drawSpotlightSnipeOverlay,
+  type ActiveSpotlightSnipe,
+} from './v3/undergroundBetting';
+
+export interface V3RenderOverlay {
+  hqLevel: number;
+  hqDecorIds: readonly HqDecorId[];
+  macroWeather: MacroWeatherState | null;
+  insiderPreviewSec: number;
+  tombstones: readonly TombstoneEntry[];
+  tombstonesPassedIds: ReadonlySet<string>;
+  earningsForks: readonly EarningsForkInstance[];
+  shortInvertState: Readonly<ShortInvertState> | null;
+  powellBossState: Readonly<PowellBossState> | null;
+  rivalGhostRunner: RivalGhostRunner | null;
+  etfShips: readonly EtfShipState[];
+  coPilotTether: { active: boolean; leverage: BondLeverageTier; hasInsurance: boolean } | null;
+  leverageState: Readonly<LeverageState> | null;
+  roguelikeManager: RoguelikeManager | null;
+  activeSpotlightSnipe: ActiveSpotlightSnipe | null;
+  spotlightTargetWorldPos: { x: number; y: number } | null;
+  lowBatteryMarginCall: boolean;
+  rocketVisualScale: number;
+}
 
 export interface RenderContextState {
   width: number;
@@ -49,6 +85,7 @@ export interface RenderContextState {
   crashFlash: number;
   isDead: boolean;
   awaitingLaunch: boolean;
+  v3?: V3RenderOverlay;
 }
 
 export class GameRenderer {
@@ -97,6 +134,15 @@ export class GameRenderer {
     // 1. 深色金融終端背景、格線、價格軸與成交量柱
     this.drawTerminalBackground(state, worldToScreenX, worldToScreenY);
 
+    const v3 = state.v3;
+    // 1.2 V3 股海總部背景地景與擺件 & 現實大盤天象館粒子層
+    if (v3) {
+      drawHqBackgroundAccent(ctx, v3.hqLevel, v3.hqDecorIds, width, height, state.timeSec);
+      if (v3.macroWeather) {
+        drawMacroWeather(ctx, v3.macroWeather, width, height, state.timeSec);
+      }
+    }
+
     // 取出畫面可見範圍內的軌道點
     const visiblePts = this.sliceVisiblePoints(state.points, state.cameraX, state.playerScreenX, width);
 
@@ -111,11 +157,67 @@ export class GameRenderer {
 
       // 3. 股票主折線（上漲霓虹綠、下跌霓虹紅）與即時現價虛線
       this.drawStockLine(state, visiblePts, worldToScreenX, worldToScreenY);
+
+      // 3.2 《內線交易耳語》未來 5 秒 K 線透視預告虛線
+      if (v3 && v3.insiderPreviewSec > 0) {
+        this.drawInsiderPreviewLine(state, worldToScreenX, worldToScreenY);
+      }
     }
 
     // 3.5 華爾街極限障礙物（熔斷雷射閘 & 空頭黑天鵝地雷）
     if (state.obstacles.length > 0) {
       this.drawObstacles(state, worldToScreenX, worldToScreenY);
+    }
+
+    // 3.6 V3 韭菜墓碑林、財報雙岔路、做空傳送門、聯準會鮑爾 Boss
+    if (v3) {
+      if (v3.tombstones.length > 0) {
+        drawTombstones(
+          ctx,
+          v3.tombstones,
+          worldToScreenX,
+          worldToScreenY,
+          width,
+          state.timeSec,
+          v3.tombstonesPassedIds
+        );
+      }
+      if (v3.earningsForks.length > 0) {
+        drawEarningsFork(
+          ctx,
+          v3.earningsForks,
+          worldToScreenX,
+          worldToScreenY,
+          width,
+          height,
+          state.timeSec
+        );
+      }
+      if (v3.shortInvertState) {
+        drawShortInvertPortals(
+          ctx,
+          v3.shortInvertState,
+          width,
+          height,
+          worldToScreenX,
+          worldToScreenY,
+          state.timeSec
+        );
+      }
+      if (v3.powellBossState && v3.powellBossState.active) {
+        drawPowellBoss(
+          ctx,
+          v3.powellBossState,
+          width,
+          height,
+          worldToScreenX,
+          worldToScreenY,
+          state.timeSec
+        );
+      }
+      if (v3.rivalGhostRunner) {
+        v3.rivalGhostRunner.drawRivalGhost(ctx, worldToScreenX, worldToScreenY, state.timeSec);
+      }
     }
 
     // 3.8 六大金融主題小道具與股息金幣
@@ -131,7 +233,62 @@ export class GameRenderer {
     this.drawParticles(state.particles, worldToScreenX, worldToScreenY);
 
     if (!state.isDead) {
-      this.drawRocketPilot(state, worldToScreenX, worldToScreenY);
+      const playerSX = worldToScreenX(state.player.x);
+      const playerSY = worldToScreenY(state.player.y);
+
+      if (v3 && v3.etfShips.length > 0) {
+        drawEtfFleet(ctx, v3.etfShips, worldToScreenX, worldToScreenY, state.timeSec);
+      } else {
+        this.drawRocketPilot(state, worldToScreenX, worldToScreenY);
+      }
+
+      if (v3) {
+        if (v3.coPilotTether?.active) {
+          drawCoPilotTether(
+            ctx,
+            playerSX,
+            playerSY,
+            v3.coPilotTether.leverage,
+            v3.coPilotTether.hasInsurance,
+            state.timeSec
+          );
+        }
+        if (v3.leverageState) {
+          drawLeverageAura(
+            ctx,
+            v3.leverageState,
+            playerSX,
+            playerSY,
+            width,
+            height,
+            state.timeSec
+          );
+        }
+        if (v3.roguelikeManager) {
+          drawRoguelikeEffects(
+            ctx,
+            v3.roguelikeManager,
+            playerSX,
+            playerSY,
+            worldToScreenX,
+            worldToScreenY,
+            state.timeSec
+          );
+        }
+      }
+    }
+
+    // 4.4 華爾街地下盤口：證交所關切聚光燈狙擊層
+    if (v3 && v3.activeSpotlightSnipe && v3.spotlightTargetWorldPos) {
+      drawSpotlightSnipeOverlay(
+        ctx,
+        v3.activeSpotlightSnipe,
+        worldToScreenX(v3.spotlightTargetWorldPos.x),
+        worldToScreenY(v3.spotlightTargetWorldPos.y),
+        width,
+        height,
+        state.timeSec
+      );
     }
 
     // 4.5 吃到道具／免死觸發時的上升發光飄字 & 多人即時表情彈幕氣泡
@@ -142,10 +299,13 @@ export class GameRenderer {
       this.drawEmoteBubbles(state, worldToScreenX, worldToScreenY);
     }
 
-    // 4.8 全螢幕速度線（⚡ 槓桿衝刺）、子彈時間淡冰藍框（🐢 慢動作）或多人假利空干擾警報
+    // 4.8 全螢幕速度線（⚡ 槓桿衝刺）、子彈時間淡冰藍框（🐢 慢動作）、假利空警報與低電量維持率警告
     this.drawBuffScreenEffects(state);
     if (state.fudAlertSec > 0) {
       this.drawFudGlitchOverlay(state);
+    }
+    if (v3?.lowBatteryMarginCall) {
+      this.drawLowBatteryMarginOverlay(state);
     }
 
     // 5. 價格軸現價浮動標籤（最上層避免被遮罩蓋住）
@@ -1062,9 +1222,23 @@ export class GameRenderer {
         ctx.shadowBlur = 0;
       }
       ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(sx, sy, Math.max(0.8, p.size * (p.kind === 'smoke' ? 1 : alpha * 0.7 + 0.3)), 0, Math.PI * 2);
-      ctx.fill();
+      if (p.kind === 'cash') {
+        ctx.fillRect(sx - p.size * 1.1, sy - p.size * 0.55, p.size * 2.2, p.size * 1.1);
+      } else if (p.kind === 'kline') {
+        ctx.fillRect(sx - p.size * 0.35, sy - p.size * 1.1, p.size * 0.7, p.size * 2.2);
+      } else if (p.kind === 'diamond') {
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - p.size);
+        ctx.lineTo(sx + p.size * 0.85, sy);
+        ctx.lineTo(sx, sy + p.size);
+        ctx.lineTo(sx - p.size * 0.85, sy);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.max(0.8, p.size * (p.kind === 'smoke' ? 1 : alpha * 0.7 + 0.3)), 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     ctx.restore();
@@ -1141,6 +1315,12 @@ export class GameRenderer {
     }
 
     ctx.rotate(player.angle);
+
+    // 鮑爾印鈔通膨膨脹變胖視覺縮放
+    const visualScale = state.v3?.rocketVisualScale ?? 1.0;
+    if (visualScale !== 1.0) {
+      ctx.scale(visualScale, visualScale);
+    }
 
     // 繪製高精細度可換裝火箭飛行員（含動態配件、主題火箭、專屬尾焰與頭部細節）
     const localSkin = getSkinById(state.localSkinId);
@@ -1406,6 +1586,67 @@ export class GameRenderer {
     ctx.textBaseline = 'middle';
     const attacker = fudAttackerName || '對手';
     ctx.fillText(`💣 突發假利空！${attacker} 散布市場恐慌新聞！`, width * 0.5, by + barH * 0.5);
+    ctx.restore();
+  }
+
+  private drawInsiderPreviewLine(
+    state: RenderContextState,
+    toSX: (wx: number) => number,
+    toSY: (wy: number) => number
+  ): void {
+    const { ctx } = this;
+    const aheadStart = state.player.x + 80;
+    const aheadEnd = state.player.x + 1450;
+    const pts = state.points.filter((p) => p.x >= aheadStart && p.x <= aheadEnd);
+    if (pts.length < 2) return;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const sx = toSX(pts[i].x);
+      const sy = toSY(pts[i].y);
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'left';
+    const last = pts[Math.min(pts.length - 1, 14)];
+    ctx.fillText('🕵️ 內線未來走勢', toSX(last.x), toSY(last.y) - 14);
+    ctx.restore();
+  }
+
+  private drawLowBatteryMarginOverlay(state: RenderContextState): void {
+    const { ctx } = this;
+    const { width, height, timeSec } = state;
+    const pulse = 0.28 + Math.abs(Math.sin(timeSec * 6)) * 0.25;
+
+    ctx.save();
+    ctx.strokeStyle = `rgba(249, 115, 22, ${pulse})`;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, width - 8, height - 8);
+
+    ctx.fillStyle = 'rgba(124, 45, 18, 0.85)';
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 1.4;
+    const badgeW = 240;
+    const bx = (width - badgeW) * 0.5;
+    const by = height - 46;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, badgeW, 26, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffedd5';
+    ctx.font = 'bold 11.5px "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⚡ 電量 < 20%・融資維持率不足警告！', width * 0.5, by + 13);
     ctx.restore();
   }
 

@@ -6,11 +6,14 @@ import type {
   DifficultyId,
   EmoteId,
   LobbyStatus,
+  MultiPartyMode,
   RemotePlayerState,
   RoomMember,
   RoomSnapshot,
   SkinId,
 } from './types';
+import type { BondLeverageTier } from './v3/coPilotBond';
+import type { SabotageKind } from './v3/insiderMole';
 
 const PEER_ROOM_PREFIX = 'stock-rocket-room-';
 
@@ -35,14 +38,42 @@ export interface PlayerNetState {
   hitReason: string;
 }
 
+export type CoPilotNetAction =
+  | { kind: 'set_leverage'; tier: BondLeverageTier }
+  | { kind: 'activate_insurance' };
+
+export type BetNetAction =
+  | { kind: 'place_bet'; fromId: string; fromName: string; targetId: string; amount: number }
+  | { kind: 'snipe_fund'; fromId: string; fromName: string; targetId: string; amount: number };
+
+export type MoleNetAction =
+  | { kind: 'sabotage'; actorId: string; sabotageKind: SabotageKind }
+  | { kind: 'vote'; voterId: string; targetId: string };
+
 type NetMessage =
   | { type: 'join'; name: string; skinId?: SkinId }
   | { type: 'skin'; id: string; skinId: SkinId }
-  | { type: 'roster'; difficulty: DifficultyId; brawlMode?: boolean; members: RoomMember[] }
-  | { type: 'start'; seed: number; difficulty: DifficultyId; brawlMode?: boolean; countdownMs: number }
+  | {
+      type: 'roster';
+      difficulty: DifficultyId;
+      brawlMode?: boolean;
+      partyMode?: MultiPartyMode;
+      members: RoomMember[];
+    }
+  | {
+      type: 'start';
+      seed: number;
+      difficulty: DifficultyId;
+      brawlMode?: boolean;
+      partyMode?: MultiPartyMode;
+      countdownMs: number;
+    }
   | { type: 'state'; state: PlayerNetState }
   | { type: 'emote'; id: string; emoteId: EmoteId }
   | { type: 'attack'; fromId: string; fromName: string; kind: 'FUD_BOMB' }
+  | { type: 'copilot_action'; fromId: string; action: CoPilotNetAction }
+  | { type: 'bet_action'; fromId: string; action: BetNetAction }
+  | { type: 'mole_action'; fromId: string; action: MoleNetAction }
   | { type: 'crash'; id: string; score: number; elapsedSec: number; hitReason: string; x: number; y: number }
   | { type: 'room_full' }
   | { type: 'kick'; reason: string };
@@ -53,11 +84,15 @@ export interface MultiplayerCallbacks {
     seed: number;
     difficulty: DifficultyId;
     brawlMode: boolean;
+    partyMode: MultiPartyMode;
     countdownMs: number;
   }) => void;
   onRemoteState: (state: PlayerNetState) => void;
   onRemoteEmote?: (payload: { id: string; emoteId: EmoteId }) => void;
   onFudAttack?: (payload: { fromId: string; fromName: string }) => void;
+  onCoPilotAction?: (payload: { fromId: string; action: CoPilotNetAction }) => void;
+  onBetAction?: (payload: { fromId: string; action: BetNetAction }) => void;
+  onMoleAction?: (payload: { fromId: string; action: MoleNetAction }) => void;
   onRemoteCrash: (payload: {
     id: string;
     name: string;
@@ -105,6 +140,7 @@ export class MultiplayerManager {
   private selfSkinId: SkinId = DEFAULT_SKIN_ID;
   private difficulty: DifficultyId = 'trader';
   private brawlMode = true;
+  private partyMode: MultiPartyMode = 'brawl';
   private members: RoomMember[] = [];
   private errorMessage = '';
   private joinTimeoutId: number | null = null;
@@ -124,6 +160,7 @@ export class MultiplayerManager {
       selfId: this.selfId,
       difficulty: this.difficulty,
       brawlMode: this.brawlMode,
+      partyMode: this.partyMode,
       members: this.members.map((m) => ({ ...m })),
       errorMessage: this.errorMessage,
     };
@@ -260,6 +297,37 @@ export class MultiplayerManager {
     return this.brawlMode;
   }
 
+  public setPartyMode(mode: MultiPartyMode): void {
+    if (!this.isHost || !this.isInRoom()) return;
+    this.partyMode = mode;
+    this.broadcastRoster();
+  }
+
+  public getPartyMode(): MultiPartyMode {
+    return this.partyMode;
+  }
+
+  public sendCoPilotAction(action: CoPilotNetAction): void {
+    if (!this.isInRoom() || !this.selfId) return;
+    const msg: NetMessage = { type: 'copilot_action', fromId: this.selfId, action };
+    if (this.isHost) this.broadcastToClients(msg);
+    else if (this.hostConn && this.hostConn.open) this.hostConn.send(msg);
+  }
+
+  public sendBetAction(action: BetNetAction): void {
+    if (!this.isInRoom() || !this.selfId) return;
+    const msg: NetMessage = { type: 'bet_action', fromId: this.selfId, action };
+    if (this.isHost) this.broadcastToClients(msg);
+    else if (this.hostConn && this.hostConn.open) this.hostConn.send(msg);
+  }
+
+  public sendMoleAction(action: MoleNetAction): void {
+    if (!this.isInRoom() || !this.selfId) return;
+    const msg: NetMessage = { type: 'mole_action', fromId: this.selfId, action };
+    if (this.isHost) this.broadcastToClients(msg);
+    else if (this.hostConn && this.hostConn.open) this.hostConn.send(msg);
+  }
+
   /**
    * 發送多人即時表情彈幕
    */
@@ -340,6 +408,7 @@ export class MultiplayerManager {
       seed,
       difficulty: this.difficulty,
       brawlMode: this.brawlMode,
+      partyMode: this.partyMode,
       countdownMs,
     });
 
@@ -347,6 +416,7 @@ export class MultiplayerManager {
       seed,
       difficulty: this.difficulty,
       brawlMode: this.brawlMode,
+      partyMode: this.partyMode,
       countdownMs,
     });
   }
@@ -618,6 +688,24 @@ export class MultiplayerManager {
       return;
     }
 
+    if (msg.type === 'copilot_action') {
+      this.callbacks.onCoPilotAction?.({ fromId: msg.fromId, action: msg.action });
+      this.broadcastToClients(msg, conn.peer);
+      return;
+    }
+
+    if (msg.type === 'bet_action') {
+      this.callbacks.onBetAction?.({ fromId: msg.fromId, action: msg.action });
+      this.broadcastToClients(msg, conn.peer);
+      return;
+    }
+
+    if (msg.type === 'mole_action') {
+      this.callbacks.onMoleAction?.({ fromId: msg.fromId, action: msg.action });
+      this.broadcastToClients(msg, conn.peer);
+      return;
+    }
+
     if (msg.type === 'state') {
       const st = msg.state;
       const member = this.members.find((m) => m.id === st.id);
@@ -668,6 +756,9 @@ export class MultiplayerManager {
       if (typeof msg.brawlMode === 'boolean') {
         this.brawlMode = msg.brawlMode;
       }
+      if (msg.partyMode) {
+        this.partyMode = msg.partyMode;
+      }
       this.members = msg.members;
       this.emitSnapshot();
       this.checkIfAllFinished();
@@ -679,6 +770,9 @@ export class MultiplayerManager {
       this.difficulty = msg.difficulty;
       if (typeof msg.brawlMode === 'boolean') {
         this.brawlMode = msg.brawlMode;
+      }
+      if (msg.partyMode) {
+        this.partyMode = msg.partyMode;
       }
       this.members = this.members.map((m) => ({
         ...m,
@@ -692,6 +786,7 @@ export class MultiplayerManager {
         seed: msg.seed,
         difficulty: msg.difficulty,
         brawlMode: this.brawlMode,
+        partyMode: this.partyMode,
         countdownMs: msg.countdownMs,
       });
       return;
@@ -706,6 +801,24 @@ export class MultiplayerManager {
     if (msg.type === 'attack') {
       if (msg.fromId === this.selfId) return;
       this.callbacks.onFudAttack?.({ fromId: msg.fromId, fromName: msg.fromName });
+      return;
+    }
+
+    if (msg.type === 'copilot_action') {
+      if (msg.fromId === this.selfId) return;
+      this.callbacks.onCoPilotAction?.({ fromId: msg.fromId, action: msg.action });
+      return;
+    }
+
+    if (msg.type === 'bet_action') {
+      if (msg.fromId === this.selfId) return;
+      this.callbacks.onBetAction?.({ fromId: msg.fromId, action: msg.action });
+      return;
+    }
+
+    if (msg.type === 'mole_action') {
+      if (msg.fromId === this.selfId) return;
+      this.callbacks.onMoleAction?.({ fromId: msg.fromId, action: msg.action });
       return;
     }
 
@@ -763,6 +876,7 @@ export class MultiplayerManager {
       type: 'roster',
       difficulty: this.difficulty,
       brawlMode: this.brawlMode,
+      partyMode: this.partyMode,
       members: this.members,
     });
   }

@@ -1,5 +1,6 @@
 import { SynthwaveSequencer, midiToFreq } from './musicSequencer';
 import type { GamePhase, MarketEventType, PowerupKind } from './types';
+import type { EngineSoundStyleId } from './v3/tycoonHq';
 
 const BGM_STORAGE_KEY = 'stock_rocket_bgm_enabled_v1';
 const SFX_STORAGE_KEY = 'stock_rocket_sfx_enabled_v1';
@@ -25,6 +26,7 @@ export class SoundEngine {
   private thrustHumGain: GainNode | null = null;
   private thrustHumOsc: OscillatorNode | null = null;
   private isThrustAudioActive = false;
+  private engineSoundStyle: EngineSoundStyleId = 'default';
 
   // 當前音樂狀態（即使尚未 unlock 也先暫存，解鎖時立即套用）
   private currentPhase: GamePhase = 'menu';
@@ -143,6 +145,31 @@ export class SoundEngine {
     this.sequencer?.setTempoModifier(bpmDelta, filterScale);
   }
 
+  public setEngineSoundStyle(style: EngineSoundStyleId): void {
+    this.engineSoundStyle = style;
+    if (this.thrustHumOsc) {
+      this.thrustHumOsc.type = this.getEngineOscType();
+    }
+  }
+
+  public getEngineSoundStyle(): EngineSoundStyleId {
+    return this.engineSoundStyle;
+  }
+
+  private getEngineOscType(): OscillatorType {
+    switch (this.engineSoundStyle) {
+      case 'v8_roar':
+        return 'sawtooth';
+      case 'chiptune_8bit':
+        return 'square';
+      case 'space_plasma':
+        return 'sine';
+      case 'default':
+      default:
+        return 'sawtooth';
+    }
+  }
+
   public dispose(): void {
     this.setThrusting(false);
     this.sequencer?.stop();
@@ -176,8 +203,25 @@ export class SoundEngine {
         this.thrustNoiseGain.gain.setTargetAtTime(0.11, now, 0.03);
         this.thrustHumGain.gain.setTargetAtTime(0.055, now, 0.035);
       }
-      this.thrustFilter.frequency.setTargetAtTime(520 + clampedClimb * 340, now, 0.06);
-      this.thrustHumOsc.frequency.setTargetAtTime(76 + clampedClimb * 32, now, 0.06);
+      const styleTuning =
+        this.engineSoundStyle === 'v8_roar'
+          ? { filterBase: 360, filterSpan: 240, humBase: 48, humSpan: 28 }
+          : this.engineSoundStyle === 'chiptune_8bit'
+            ? { filterBase: 760, filterSpan: 420, humBase: 148, humSpan: 64 }
+            : this.engineSoundStyle === 'space_plasma'
+              ? { filterBase: 920, filterSpan: 540, humBase: 196, humSpan: 95 }
+              : { filterBase: 520, filterSpan: 340, humBase: 76, humSpan: 32 };
+      this.thrustHumOsc.type = this.getEngineOscType();
+      this.thrustFilter.frequency.setTargetAtTime(
+        styleTuning.filterBase + clampedClimb * styleTuning.filterSpan,
+        now,
+        0.06
+      );
+      this.thrustHumOsc.frequency.setTargetAtTime(
+        styleTuning.humBase + clampedClimb * styleTuning.humSpan,
+        now,
+        0.06
+      );
     } else if (this.isThrustAudioActive) {
       this.isThrustAudioActive = false;
       this.thrustNoiseGain.gain.cancelScheduledValues(now);
@@ -198,9 +242,21 @@ export class SoundEngine {
 
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(165, now);
-    osc.frequency.exponentialRampToValueAtTime(72, now + 0.08);
+    osc.type = this.engineSoundStyle === 'chiptune_8bit' ? 'square' : 'triangle';
+    const startFreq =
+      this.engineSoundStyle === 'v8_roar'
+        ? 110
+        : this.engineSoundStyle === 'space_plasma'
+          ? 280
+          : 165;
+    const endFreq =
+      this.engineSoundStyle === 'v8_roar'
+        ? 52
+        : this.engineSoundStyle === 'space_plasma'
+          ? 440
+          : 72;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.08);
 
     gain.gain.setValueAtTime(0.13, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);

@@ -1,8 +1,52 @@
+import type { BondLeverageTier, CoPilotRole } from './v3/coPilotBond';
+import type { MoleHudSnapshot } from './v3/insiderMole';
+import type { LeverageTier } from './v3/leverageSlider';
+import type { LiveConnectionStatus, LiveTickerSymbol } from './v3/liveTickerTrack';
+import type { ContractDef } from './v3/roguelikeContracts';
+
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'gameover';
 
 export type GameMode = 'solo' | 'multi';
 
-export type RunKind = 'classic' | 'daily' | 'scenario';
+export type RunKind =
+  | 'classic'
+  | 'daily'
+  | 'scenario'
+  | 'live_ticker'
+  | 'snap_chart'
+  | 'rival_ghost'
+  | 'copilot_demo'
+  | 'mole_demo';
+
+export type MultiPartyMode = 'brawl' | 'copilot' | 'mole';
+
+export interface V3LabConfig {
+  enablePowellBoss: boolean;
+  enableShortInvert: boolean;
+  enableLeverageSlider: boolean;
+  enableEtfFleet: boolean;
+  enableEarningsFork: boolean;
+  enableRoguelike: boolean;
+  enableTombstones: boolean;
+  enableAnchorNews: boolean;
+  enableSquawkBox: boolean;
+  enableMacroWeather: boolean;
+  enableVoiceComments: boolean;
+}
+
+export const DEFAULT_V3_LAB_CONFIG: V3LabConfig = {
+  enablePowellBoss: false,
+  enableShortInvert: false,
+  enableLeverageSlider: false,
+  enableEtfFleet: false,
+  enableEarningsFork: false,
+  enableRoguelike: false,
+  enableTombstones: true,
+  enableAnchorNews: true,
+  enableSquawkBox: false,
+  enableMacroWeather: true,
+  enableVoiceComments: false,
+};
 
 export type ScenarioId = 'covid_2020' | 'gme_2021' | 'ai_2024' | 'lehman_2008';
 
@@ -232,6 +276,7 @@ export interface RoomSnapshot {
   selfId: string;
   difficulty: DifficultyId;
   brawlMode: boolean;
+  partyMode: MultiPartyMode;
   members: RoomMember[];
   errorMessage: string;
 }
@@ -284,4 +329,51 @@ export interface HudSnapshot {
   fudAlertSec: number;
   fudAttackerName: string | null;
   emoteCooldownSec: number;
+  // ==================== V3 3.0 擴充狀態 ====================
+  v3LabConfig: V3LabConfig;
+  partyMode: MultiPartyMode;
+  liveTickerSymbol: LiveTickerSymbol | null;
+  liveTickerStatus: LiveConnectionStatus | null;
+  liveTickerPrice: number | null;
+  customChartName: string | null;
+  leverageTier: LeverageTier;
+  leverageSlippingDown: boolean;
+  leverageWolfAura: boolean;
+  shortInvertActive: boolean;
+  shortMarginCallSec: number;
+  powellActive: boolean;
+  powellQuote: string;
+  powellHits: number;
+  powellPivotSec: number;
+  etfFleetActive: boolean;
+  etfAliveCount: number;
+  earningsForkBanner: string | null;
+  roguelikeDraftPending: boolean;
+  roguelikeDraftChoices: readonly ContractDef[];
+  roguelikeActiveContracts: readonly ContractDef[];
+  roguelikeWhaleSaves: number;
+  tombstonesPassedCount: number;
+  tombstoneBragText: string;
+  anchorTickerText: string;
+  squawkHeadline: string | null;
+  squawkCountdownSec: number;
+  macroWeatherLabel: string;
+  macroWeatherIcon: string;
+  lowBatteryMarginCall: boolean;
+  micModeActive: boolean;
+  micVolume: number;
+  tiltModeActive: boolean;
+  hqCashUsd: number;
+  hqLevelName: string;
+  hqLevelIcon: string;
+  rivalGhostName: string | null;
+  rivalGhostAvenged: boolean;
+  coPilotActive: boolean;
+  coPilotRole: CoPilotRole | null;
+  coPilotLeverage: BondLeverageTier;
+  coPilotHasInsurance: boolean;
+  moleActive: boolean;
+  moleHud: MoleHudSnapshot | null;
+  spectatorChips: number;
+  activeSpotlightTargetName: string | null;
 }

@@ -14,7 +14,14 @@ import {
   getActiveMarketTheme,
   toggleActiveMarketTheme,
 } from './marketTheme';
-import { EMOTE_CATALOG, MultiplayerManager, type PlayerNetState } from './multiplayer';
+import {
+  EMOTE_CATALOG,
+  MultiplayerManager,
+  type BetNetAction,
+  type CoPilotNetAction,
+  type MoleNetAction,
+  type PlayerNetState,
+} from './multiplayer';
 import { ObstacleGenerator } from './obstacles';
 import { ParticleSystem } from './particles';
 import {
@@ -44,29 +51,86 @@ import {
   type QuizQuestion,
   type RunKnowledgeContext,
 } from './stockKnowledge';
-import type {
-  ActiveBuffs,
-  ActiveEmoteBubble,
-  DifficultyId,
-  EmoteId,
-  FloatingText,
-  GameMode,
-  GamePhase,
-  HitCause,
-  HudSnapshot,
-  MarketColorScheme,
-  MarketEventType,
-  PlayerState,
-  PowerupItem,
-  RemotePlayerState,
-  RoomMember,
-  RoomSnapshot,
-  RunKind,
-  ScenarioId,
-  ScoreRecord,
-  SkinId,
-  TrackSample,
+import {
+  DEFAULT_V3_LAB_CONFIG,
+  type ActiveBuffs,
+  type ActiveEmoteBubble,
+  type DifficultyId,
+  type EmoteId,
+  type FloatingText,
+  type GameMode,
+  type GamePhase,
+  type HitCause,
+  type HudSnapshot,
+  type MarketColorScheme,
+  type MarketEventType,
+  type MultiPartyMode,
+  type PlayerState,
+  type PowerupItem,
+  type RemotePlayerState,
+  type RoomMember,
+  type RoomSnapshot,
+  type RunKind,
+  type ScenarioId,
+  type ScoreRecord,
+  type SkinId,
+  type TrackSample,
+  type V3LabConfig,
 } from './types';
+import { AnchorReplayManager, type CrashReplayClip } from './v3/anchorReplay';
+import { PowellBossManager } from './v3/bossPowell';
+import {
+  CoPilotBondManager,
+  type BondLeverageTier,
+  type BreakupContractSummary,
+  type CoPilotRole,
+} from './v3/coPilotBond';
+import { EarningsForkManager } from './v3/earningsFork';
+import { EtfFleetManager } from './v3/etfFleet';
+import {
+  InsiderMoleManager,
+  type MoleHudSnapshot,
+  type SabotageKind,
+} from './v3/insiderMole';
+import { LeverageController, type LeverageTier } from './v3/leverageSlider';
+import { LiveTickerFeed, type LiveTickerSymbol } from './v3/liveTickerTrack';
+import {
+  computeWhatIfReceipt,
+  getDailyDefaultMacroWeather,
+  resolveMacroWeather,
+  type MacroWeatherState,
+  type WhatIfReceipt,
+} from './v3/macroWeatherReceipt';
+import {
+  RivalGhostRecorder,
+  RivalGhostRunner,
+  buildRivalChallengeUrl,
+  type RivalGhostRecording,
+} from './v3/rivalGhost';
+import { RoguelikeManager, type ContractId } from './v3/roguelikeContracts';
+import { SensorControlManager, type SensorControlSnapshot } from './v3/sensorControls';
+import { ShortInvertManager } from './v3/shortInvert';
+import type { CustomChartCurve } from './v3/snapChartTrack';
+import { SquawkBoxManager } from './v3/squawkBox';
+import {
+  TombstoneFieldTracker,
+  fetchTombstonesForScope,
+  plantTombstone,
+  reactToTombstone,
+  type TombstoneEntry,
+  type TombstoneReaction,
+} from './v3/tombstones';
+import {
+  TycoonHqStore,
+  type EngineSoundStyleId,
+  type HqDecorId,
+  type RocketTrailStyleId,
+  type TycoonHqState,
+} from './v3/tycoonHq';
+import {
+  UndergroundBettingManager,
+  type BettingMatchAwards,
+} from './v3/undergroundBetting';
 
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -97,6 +161,39 @@ export class GameEngine {
   private shieldSavesThisRun = 0;
   private obstaclesSmashedThisRun = 0;
   private newlyUnlockedAchievements: string[] = [];
+
+  // ==================== V3 3.0 十八大獨立子系統 ====================
+  private v3LabConfig: V3LabConfig = { ...DEFAULT_V3_LAB_CONFIG };
+  private activePartyMode: MultiPartyMode = 'brawl';
+  private powellBoss = new PowellBossManager();
+  private shortInvert = new ShortInvertManager();
+  private leverageCtrl = new LeverageController();
+  private etfFleet = new EtfFleetManager();
+  private earningsFork = new EarningsForkManager();
+  private roguelike = new RoguelikeManager();
+  private coPilotBond = new CoPilotBondManager();
+  private coPilotLocalRole: CoPilotRole | null = null;
+  private tombstoneTracker = new TombstoneFieldTracker('classic_trader');
+  private currentTombstoneScope = 'classic_trader';
+  private undergroundBetting = new UndergroundBettingManager();
+  private lastBettingAwards: BettingMatchAwards | null = null;
+  private insiderMole = new InsiderMoleManager();
+  private anchorReplay = new AnchorReplayManager();
+  private rivalGhostRecorder = new RivalGhostRecorder();
+  private rivalGhostRunner: RivalGhostRunner | null = null;
+  private lastGhostRecording: RivalGhostRecording | null = null;
+  private liveTickerFeed = new LiveTickerFeed();
+  private liveTickerSymbol: LiveTickerSymbol | null = null;
+  private customChartCurve: CustomChartCurve | null = null;
+  private sensors = new SensorControlManager();
+  private tycoonHq = new TycoonHqStore();
+  private squawkBox = new SquawkBoxManager({ voiceEnabled: false });
+  private macroWeather: MacroWeatherState = getDailyDefaultMacroWeather();
+  private macroWeatherOverride: MacroWeatherState | null = null;
+  private lastWhatIfReceipt: WhatIfReceipt | null = null;
+  private dividendPickupsThisRun = 0;
+  private sonicBoomCooldownSec = 0;
+  private lastAnchorDangerSec = -99;
 
   // 股票知識圖鑑與單人答題復活狀態
   private runSeenEvents: Set<MarketEventType> = new Set();
@@ -183,15 +280,20 @@ export class GameEngine {
     this.bestScore = this.leaderboard.getBestScore();
     this.playerName = this.leaderboard.getSavedPlayerName();
     this.skinId = loadSavedSkinId();
+    this.tycoonHq.load();
+    this.sound.setEngineSoundStyle(this.tycoonHq.getState().equippedEngineSoundId);
+    void this.sensors.watchBatteryMarginCall();
     this.analytics.setPlayerName(this.playerName);
     this.analytics.start();
 
     this.multiplayer = new MultiplayerManager({
       onRoomUpdate: (snap) => {
+        this.activePartyMode = snap.partyMode;
         this.callbacks.onRoomUpdate(snap);
       },
-      onMatchStart: ({ seed, difficulty, brawlMode, countdownMs }) => {
-        this.startMultiplayerMatch(seed, difficulty, brawlMode, countdownMs);
+      onMatchStart: ({ seed, difficulty, brawlMode, partyMode, countdownMs }) => {
+        this.activePartyMode = partyMode;
+        this.startMultiplayerMatch(seed, difficulty, brawlMode, partyMode, countdownMs);
       },
       onRemoteState: (st) => {
         this.applyRemoteState(st);
@@ -201,6 +303,15 @@ export class GameEngine {
       },
       onFudAttack: ({ fromName }) => {
         this.receiveFudAttack(fromName);
+      },
+      onCoPilotAction: ({ action }) => {
+        this.handleRemoteCoPilotAction(action);
+      },
+      onBetAction: ({ action }) => {
+        this.handleRemoteBetAction(action);
+      },
+      onMoleAction: ({ action }) => {
+        this.handleRemoteMoleAction(action);
       },
       onRemoteCrash: (payload) => {
         this.handleRemoteCrash(payload);
@@ -307,6 +418,508 @@ export class GameEngine {
 
   public setMultiplayerBrawlMode(enabled: boolean): void {
     this.multiplayer.setBrawlMode(enabled);
+  }
+
+  public setMultiplayerPartyMode(mode: MultiPartyMode): void {
+    this.activePartyMode = mode;
+    this.multiplayer.setPartyMode(mode);
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  // ==================== V3 3.0 實驗室與 18 大功能公開 API ====================
+
+  public getV3LabConfig(): V3LabConfig {
+    return { ...this.v3LabConfig };
+  }
+
+  public setV3LabConfig(partial: Partial<V3LabConfig>): V3LabConfig {
+    this.v3LabConfig = { ...this.v3LabConfig, ...partial };
+    this.anchorReplay.setVoiceEnabled(this.v3LabConfig.enableVoiceComments);
+    this.squawkBox.setVoiceEnabled(this.v3LabConfig.enableVoiceComments);
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return this.getV3LabConfig();
+  }
+
+  public resetV3LabConfig(): V3LabConfig {
+    this.v3LabConfig = { ...DEFAULT_V3_LAB_CONFIG };
+    this.anchorReplay.setVoiceEnabled(false);
+    this.squawkBox.setVoiceEnabled(false);
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return this.getV3LabConfig();
+  }
+
+  /**
+   * 啟動 V3 奇葩玩法實驗室對局（可自由指定要開哪些機制，未指定則沿用目前勾選）
+   */
+  public startLabGame(overrides?: Partial<V3LabConfig>, autoLaunch = false): void {
+    if (overrides) {
+      this.v3LabConfig = { ...this.v3LabConfig, ...overrides };
+    }
+    this.commitPendingRunRecord();
+    this.sound.unlock();
+    if (this.multiplayer.isInRoom()) {
+      this.multiplayer.leaveRoom(true);
+    }
+    this.liveTickerFeed.disconnect();
+    this.liveTickerSymbol = null;
+    this.customChartCurve = null;
+    this.rivalGhostRunner = null;
+    this.coPilotLocalRole = null;
+    this.mode = 'solo';
+    this.runKind = 'classic';
+    this.scenarioId = null;
+    this.remotePlayers.clear();
+    this.finalStandings = [];
+    this.spectatingName = null;
+    this.countdownRemainSec = 0;
+    this.lastCountdownInt = 0;
+
+    const seed = generateRandomSeed();
+    this.setupMatchWorld(this.difficulty, seed, !autoLaunch, null, false);
+  }
+
+  /**
+   * #13 實盤天梯：直連即時加密貨幣／美台股行情當飛行賽道
+   */
+  public startLiveTickerGame(symbol: LiveTickerSymbol, autoLaunch = false): void {
+    this.commitPendingRunRecord();
+    this.sound.unlock();
+    if (this.multiplayer.isInRoom()) {
+      this.multiplayer.leaveRoom(true);
+    }
+    this.customChartCurve = null;
+    this.rivalGhostRunner = null;
+    this.coPilotLocalRole = null;
+    this.liveTickerSymbol = symbol;
+    this.liveTickerFeed.connect(symbol);
+
+    this.mode = 'solo';
+    this.runKind = 'live_ticker';
+    this.scenarioId = null;
+    this.remotePlayers.clear();
+    this.finalStandings = [];
+    this.spectatingName = null;
+    this.countdownRemainSec = 0;
+    this.lastCountdownInt = 0;
+
+    const seed = generateRandomSeed();
+    this.setupMatchWorld(this.difficulty, seed, !autoLaunch, null, false);
+  }
+
+  /**
+   * #14 套牢照妖鏡：以玩家截圖或手繪 K 線曲線當飛行賽道
+   */
+  public startCustomChartGame(curve: CustomChartCurve, autoLaunch = false): void {
+    this.commitPendingRunRecord();
+    this.sound.unlock();
+    if (this.multiplayer.isInRoom()) {
+      this.multiplayer.leaveRoom(true);
+    }
+    this.liveTickerFeed.disconnect();
+    this.liveTickerSymbol = null;
+    this.rivalGhostRunner = null;
+    this.coPilotLocalRole = null;
+    this.customChartCurve = curve;
+
+    this.mode = 'solo';
+    this.runKind = 'snap_chart';
+    this.scenarioId = null;
+    this.remotePlayers.clear();
+    this.finalStandings = [];
+    this.spectatingName = null;
+    this.countdownRemainSec = 0;
+    this.lastCountdownInt = 0;
+
+    const seed = generateRandomSeed();
+    this.setupMatchWorld(this.difficulty, seed, !autoLaunch, null, false);
+  }
+
+  /**
+   * #12 一鍵宿敵影分身踢館挑戰
+   */
+  public startRivalGhostChallenge(recording: RivalGhostRecording, autoLaunch = false): void {
+    this.commitPendingRunRecord();
+    this.sound.unlock();
+    if (this.multiplayer.isInRoom()) {
+      this.multiplayer.leaveRoom(true);
+    }
+    this.liveTickerFeed.disconnect();
+    this.liveTickerSymbol = null;
+    this.customChartCurve = null;
+    this.coPilotLocalRole = null;
+    this.rivalGhostRunner = new RivalGhostRunner(recording);
+
+    this.mode = 'solo';
+    this.runKind = 'rival_ghost';
+    this.scenarioId = null;
+    this.difficulty = recording.difficulty;
+    this.remotePlayers.clear();
+    this.finalStandings = [];
+    this.spectatingName = null;
+    this.countdownRemainSec = 0;
+    this.lastCountdownInt = 0;
+
+    this.setupMatchWorld(recording.difficulty, recording.seed, !autoLaunch, null, false);
+  }
+
+  /**
+   * #7 雙人連帶保證船（單機模擬／雙角色體驗）
+   */
+  public startCoPilotDemoGame(role: CoPilotRole = 'pilot', autoLaunch = false): void {
+    this.commitPendingRunRecord();
+    this.sound.unlock();
+    if (this.multiplayer.isInRoom()) {
+      this.multiplayer.leaveRoom(true);
+    }
+    this.liveTickerFeed.disconnect();
+    this.liveTickerSymbol = null;
+    this.customChartCurve = null;
+    this.rivalGhostRunner = null;
+    this.coPilotLocalRole = role;
+
+    this.mode = 'solo';
+    this.runKind = 'copilot_demo';
+    this.scenarioId = null;
+    this.remotePlayers.clear();
+    this.finalStandings = [];
+    this.spectatingName = null;
+    this.countdownRemainSec = 0;
+    this.lastCountdownInt = 0;
+
+    const seed = generateRandomSeed();
+    this.setupMatchWorld(this.difficulty, seed, !autoLaunch, null, false);
+  }
+
+  /**
+   * #10 盤中內鬼大作戰（單人練習 AI 補滿 4 人狼人殺）
+   */
+  public startInsiderMoleGame(autoLaunch = false): void {
+    this.commitPendingRunRecord();
+    this.sound.unlock();
+    if (this.multiplayer.isInRoom()) {
+      this.multiplayer.leaveRoom(true);
+    }
+    this.liveTickerFeed.disconnect();
+    this.liveTickerSymbol = null;
+    this.customChartCurve = null;
+    this.rivalGhostRunner = null;
+    this.coPilotLocalRole = null;
+
+    this.mode = 'solo';
+    this.runKind = 'mole_demo';
+    this.scenarioId = null;
+    this.remotePlayers.clear();
+    this.finalStandings = [];
+    this.spectatingName = null;
+    this.countdownRemainSec = 0;
+    this.lastCountdownInt = 0;
+
+    const seed = generateRandomSeed();
+    this.setupMatchWorld(this.difficulty, seed, !autoLaunch, null, false);
+  }
+
+  public stepLeverage(dir: 1 | -1): LeverageTier {
+    if (this.isCoPilotModeActive()) {
+      const next = this.coPilotBond.stepLeverage(dir);
+      if (this.mode === 'multi') {
+        this.multiplayer.sendCoPilotAction({ kind: 'set_leverage', tier: next });
+      }
+      this.sound.playUiClick();
+      this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+      return next;
+    }
+    const next = dir > 0 ? this.leverageCtrl.stepUp() : this.leverageCtrl.stepDown();
+    this.sound.playUiClick();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return next;
+  }
+
+  public setLeverageTier(tier: LeverageTier): LeverageTier {
+    if (this.isCoPilotModeActive()) {
+      this.coPilotBond.setLeverage(tier);
+      if (this.mode === 'multi') {
+        this.multiplayer.sendCoPilotAction({ kind: 'set_leverage', tier });
+      }
+      this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+      return tier;
+    }
+    const next = this.leverageCtrl.setTargetTier(tier);
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return next;
+  }
+
+  public setLeverageNormalized(value01: number): LeverageTier {
+    const next = this.leverageCtrl.setNormalizedSlider(value01);
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return next;
+  }
+
+  public coPilotSetLeverage(tier: BondLeverageTier): void {
+    this.coPilotBond.setLeverage(tier);
+    if (this.mode === 'multi') {
+      this.multiplayer.sendCoPilotAction({ kind: 'set_leverage', tier });
+    }
+    this.sound.playUiClick();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  public coPilotActivateInsurance(): boolean {
+    const ok = this.coPilotBond.activateInsurance();
+    if (ok) {
+      if (this.mode === 'multi') {
+        this.multiplayer.sendCoPilotAction({ kind: 'activate_insurance' });
+      }
+      this.sound.playPowerupPickup('SHIELD');
+      this.spawnFloatingText(this.player.x, this.player.y - 26, '🛡️ 連帶保險啟動！', '#38bdf8', 1.1);
+      this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    }
+    return ok;
+  }
+
+  public getLastBreakupContract(): BreakupContractSummary | null {
+    return this.coPilotBond.getLastContract();
+  }
+
+  public pickRoguelikeContract(id: ContractId): boolean {
+    const ok = this.roguelike.pickContract(id);
+    if (ok) {
+      this.sound.playAchievementUnlock();
+      this.lastFrameMs = performance.now();
+      this.spawnFloatingText(this.player.x, this.player.y - 30, '🃏 黑市契約簽署生效！', '#fbbf24', 1.15);
+      this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    }
+    return ok;
+  }
+
+  public async plantLocalTombstone(epitaph: string): Promise<TombstoneEntry> {
+    const entry = await plantTombstone({
+      scope: this.currentTombstoneScope,
+      playerName: this.playerName,
+      skinId: this.skinId,
+      x: this.player.x,
+      y: this.player.y,
+      score: Math.floor(this.score),
+      elapsedSec: this.elapsedSec,
+      hitReason: this.hitReason || '爆倉出局',
+      epitaph,
+    });
+    const list = [entry, ...this.tombstoneTracker.getEntries()];
+    this.tombstoneTracker.setEntries(list);
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return entry;
+  }
+
+  public async reactTombstone(id: string, reaction: TombstoneReaction): Promise<boolean> {
+    this.tombstoneTracker.applyLocalReaction(id, reaction);
+    const ok = await reactToTombstone(this.currentTombstoneScope, id, reaction);
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return ok;
+  }
+
+  public getTombstoneEntries(): TombstoneEntry[] {
+    return this.tombstoneTracker.getEntries();
+  }
+
+  public getFrozenCrashReplay(): CrashReplayClip | null {
+    return this.anchorReplay.getFrozenClip();
+  }
+
+  public renderCrashReplayFrame(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    elapsedLoopSec: number
+  ): void {
+    this.anchorReplay.renderCrashReplayFrame(ctx, width, height, elapsedLoopSec);
+  }
+
+  public getLastGhostRecording(): RivalGhostRecording | null {
+    return this.lastGhostRecording;
+  }
+
+  public getRivalGhostRunner(): RivalGhostRunner | null {
+    return this.rivalGhostRunner;
+  }
+
+  public buildLastRivalChallengeUrl(customTaunt?: string): string | null {
+    if (!this.lastGhostRecording) return null;
+    const rec: RivalGhostRecording = customTaunt
+      ? { ...this.lastGhostRecording, taunt: customTaunt.trim().slice(0, 16) }
+      : this.lastGhostRecording;
+    return buildRivalChallengeUrl(rec);
+  }
+
+  public getLastWhatIfReceipt(): WhatIfReceipt | null {
+    return this.lastWhatIfReceipt;
+  }
+
+  public async enableMicControl(): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.sensors.enableMicMode();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return res;
+  }
+
+  public disableMicControl(): void {
+    this.sensors.disableMicMode();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  public setMicSensitivity(v01: number): void {
+    this.sensors.setMicSensitivity(v01);
+  }
+
+  public async enableTiltControl(): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.sensors.enableTiltMode();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return res;
+  }
+
+  public disableTiltControl(): void {
+    this.sensors.disableTiltMode();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  public getSensorSnapshot(): SensorControlSnapshot {
+    return this.sensors.getSnapshot();
+  }
+
+  public getTycoonHqState(): TycoonHqState {
+    return this.tycoonHq.getState();
+  }
+
+  public getTycoonHqLevelInfo() {
+    return {
+      current: this.tycoonHq.getCurrentLevel(),
+      next: this.tycoonHq.getNextLevel(),
+      netWorth: this.tycoonHq.getTotalNetWorth(),
+      hourlyDividend: this.tycoonHq.getHourlyDividendRate(),
+    };
+  }
+
+  public getPendingOfflineDividends() {
+    return this.tycoonHq.getPendingOfflineDividends();
+  }
+
+  public claimOfflineDividends() {
+    const res = this.tycoonHq.claimOfflineDividends();
+    if (res.claimed > 0) {
+      this.sound.playPowerupPickup('DIVIDEND');
+      this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    }
+    return res;
+  }
+
+  public buyHqDecor(decorId: HqDecorId) {
+    const res = this.tycoonHq.buyDecor(decorId);
+    if (res.ok) {
+      this.sound.playAchievementUnlock();
+      this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    }
+    return res;
+  }
+
+  public buyOrEquipTrail(styleId: RocketTrailStyleId) {
+    const res = this.tycoonHq.buyOrEquipTrail(styleId);
+    if (res.ok) {
+      this.sound.playSkinEquip();
+      this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    }
+    return res;
+  }
+
+  public buyOrEquipEngineSound(styleId: EngineSoundStyleId) {
+    const res = this.tycoonHq.buyOrEquipEngineSound(styleId);
+    if (res.ok) {
+      this.sound.setEngineSoundStyle(styleId);
+      this.sound.playSkinEquip();
+      this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    }
+    return res;
+  }
+
+  public setMacroWeatherOverride(weather: MacroWeatherState | null): void {
+    this.macroWeatherOverride = weather;
+    if (weather) {
+      this.macroWeather = weather;
+    }
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  public placeSpectatorBet(targetId: string, amount: number): boolean {
+    const selfId = this.multiplayer.getSelfId() || 'local';
+    const bet = this.undergroundBetting.placeNextCrashBet(selfId, targetId, amount);
+    if (!bet) return false;
+    if (this.mode === 'multi') {
+      this.multiplayer.sendBetAction({
+        kind: 'place_bet',
+        fromId: selfId,
+        fromName: this.playerName,
+        targetId,
+        amount,
+      });
+    }
+    this.sound.playUiClick();
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return true;
+  }
+
+  public fundSpotlightSnipe(targetId: string, amount: number): boolean {
+    const selfId = this.multiplayer.getSelfId() || 'local';
+    const res = this.undergroundBetting.contributeSpotlightSnipe(selfId, targetId, amount);
+    if (!res.accepted) return false;
+    if (this.mode === 'multi') {
+      this.multiplayer.sendBetAction({
+        kind: 'snipe_fund',
+        fromId: selfId,
+        fromName: this.playerName,
+        targetId,
+        amount,
+      });
+    }
+    this.sound.playPowerupPickup('FUD_BOMB');
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return true;
+  }
+
+  public getBettingSnapshot() {
+    const selfId = this.multiplayer.getSelfId() || 'local';
+    return {
+      wallet: this.undergroundBetting.getWallet(selfId),
+      aliveIds: this.undergroundBetting.getAlivePlayerIds(),
+      activeSnipe: this.undergroundBetting.getActiveSnipe(),
+      betSummary: this.undergroundBetting.getCurrentRoundBetSummary(),
+      awards: this.lastBettingAwards,
+    };
+  }
+
+  public triggerMoleSabotage(kind: SabotageKind): boolean {
+    const selfId = this.multiplayer.getSelfId() || 'local';
+    const evt = this.insiderMole.triggerMoleSabotage(selfId, kind);
+    if (!evt) return false;
+    this.applyMoleSabotageEffect(kind, evt.label);
+    if (this.mode === 'multi') {
+      this.multiplayer.sendMoleAction({ kind: 'sabotage', actorId: selfId, sabotageKind: kind });
+    }
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    return true;
+  }
+
+  public castMoleVote(targetId: string): boolean {
+    const selfId = this.multiplayer.getSelfId() || 'local';
+    const ok = this.insiderMole.castVote(selfId, targetId);
+    if (ok) {
+      if (this.mode === 'multi') {
+        this.multiplayer.sendMoleAction({ kind: 'vote', voterId: selfId, targetId });
+      }
+      this.sound.playUiClick();
+      this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+    }
+    return ok;
+  }
+
+  public getMoleHud(): MoleHudSnapshot | null {
+    if (!this.isMoleModeActive()) return null;
+    return this.insiderMole.getHudSnapshot(this.multiplayer.getSelfId() || 'local');
   }
 
   public sendEmote(emoteId: EmoteId): boolean {
@@ -472,6 +1085,14 @@ export class GameEngine {
 
     this.callbacks.onRecordsChange?.();
 
+    // #16 股海總部虛擬資產入帳 & #18 平行時空對帳單換算
+    this.tycoonHq.recordRunEarnings(pending.score, this.dividendPickupsThisRun);
+    this.lastWhatIfReceipt = computeWhatIfReceipt(
+      pending.score,
+      this.peakPrice,
+      this.elapsedSec
+    );
+
     // 非阻塞提交全球排行榜與今日統一盤排行榜
     const rankCurrent = this.profile.getRankInfo().current;
     const cloudInput = {
@@ -579,6 +1200,11 @@ export class GameEngine {
     this.mode = 'solo';
     this.runKind = 'classic';
     this.scenarioId = null;
+    this.liveTickerFeed.disconnect();
+    this.liveTickerSymbol = null;
+    this.customChartCurve = null;
+    this.rivalGhostRunner = null;
+    this.coPilotLocalRole = null;
     this.remotePlayers.clear();
     this.finalStandings = [];
     this.spectatingName = null;
@@ -601,6 +1227,11 @@ export class GameEngine {
     this.mode = 'solo';
     this.runKind = 'daily';
     this.scenarioId = null;
+    this.liveTickerFeed.disconnect();
+    this.liveTickerSymbol = null;
+    this.customChartCurve = null;
+    this.rivalGhostRunner = null;
+    this.coPilotLocalRole = null;
     this.difficulty = 'trader';
     this.dailyDateKey = getTodayDailyDateKey();
     this.remotePlayers.clear();
@@ -630,6 +1261,11 @@ export class GameEngine {
     this.mode = 'solo';
     this.runKind = 'scenario';
     this.scenarioId = scenario.id;
+    this.liveTickerFeed.disconnect();
+    this.liveTickerSymbol = null;
+    this.customChartCurve = null;
+    this.rivalGhostRunner = null;
+    this.coPilotLocalRole = null;
     this.difficulty = scenario.difficulty;
     this.remotePlayers.clear();
     this.finalStandings = [];
@@ -648,6 +1284,16 @@ export class GameEngine {
       this.startDailyChallenge(false);
     } else if (this.runKind === 'scenario' && this.scenarioId) {
       this.startScenarioGame(this.scenarioId, false);
+    } else if (this.runKind === 'live_ticker' && this.liveTickerSymbol) {
+      this.startLiveTickerGame(this.liveTickerSymbol, false);
+    } else if (this.runKind === 'snap_chart' && this.customChartCurve) {
+      this.startCustomChartGame(this.customChartCurve, false);
+    } else if (this.runKind === 'rival_ghost' && this.rivalGhostRunner) {
+      this.startRivalGhostChallenge(this.rivalGhostRunner.getRecording(), false);
+    } else if (this.runKind === 'copilot_demo') {
+      this.startCoPilotDemoGame(this.coPilotLocalRole ?? 'pilot', false);
+    } else if (this.runKind === 'mole_demo') {
+      this.startInsiderMoleGame(false);
     } else {
       this.startNewGame(false);
     }
@@ -660,12 +1306,18 @@ export class GameEngine {
     seed: number,
     difficulty: DifficultyId,
     brawlMode: boolean,
+    partyMode: MultiPartyMode,
     countdownMs: number
   ): void {
     this.sound.unlock();
     this.mode = 'multi';
     this.runKind = 'classic';
     this.scenarioId = null;
+    this.liveTickerFeed.disconnect();
+    this.liveTickerSymbol = null;
+    this.customChartCurve = null;
+    this.rivalGhostRunner = null;
+    this.activePartyMode = partyMode;
     this.difficulty = difficulty;
     this.finalStandings = [];
     this.spectatingName = null;
@@ -712,8 +1364,16 @@ export class GameEngine {
     this.emoteCooldownSec = 0;
     this.fudAlertSec = 0;
     this.fudAttackerName = null;
+    this.dividendPickupsThisRun = 0;
+    this.sonicBoomCooldownSec = 0;
+    this.lastAnchorDangerSec = -99;
+    this.lastBettingAwards = null;
+    this.lastWhatIfReceipt = null;
 
-    this.market.reset(difficulty, seed, scenarioId);
+    this.market.reset(difficulty, seed, scenarioId, {
+      liveFeed: this.runKind === 'live_ticker' ? this.liveTickerFeed : null,
+      customChart: this.runKind === 'snap_chart' ? this.customChartCurve : null,
+    });
     this.obstacles.reset(difficulty, seed);
     this.obstacles.ensureGeneratedAhead(2200, this.market, 0);
     this.powerups.reset(seed, enableBrawlPowerups);
@@ -734,6 +1394,120 @@ export class GameEngine {
     const startSample = this.market.sampleAt(0);
     this.spawnBaseY = startSample.centerY;
     this.localPlayerColor = '#00ff88';
+
+    // 初始化所有 V3 模組狀態
+    this.powellBoss.reset({
+      seed,
+      bossMode: this.v3LabConfig.enablePowellBoss,
+      triggerSec: this.v3LabConfig.enablePowellBoss ? 8 : 35,
+    });
+    this.shortInvert.reset({
+      seed,
+      enabled: this.v3LabConfig.enableShortInvert,
+    });
+    this.leverageCtrl.reset();
+    this.etfFleet.reset();
+    if (this.v3LabConfig.enableEtfFleet) {
+      this.etfFleet.activateFleet(0, startSample.centerY, startSample.halfWidth);
+    }
+    this.earningsFork.reset({
+      seed,
+      enabled: this.v3LabConfig.enableEarningsFork,
+    });
+    this.roguelike.reset({
+      seed,
+      enabled: this.v3LabConfig.enableRoguelike,
+      draftIntervalSec: 25,
+    });
+
+    this.anchorReplay.reset();
+    this.anchorReplay.setVoiceEnabled(this.v3LabConfig.enableVoiceComments);
+    if (this.v3LabConfig.enableAnchorNews) {
+      this.anchorReplay.triggerComment('start', 0, this.playerName);
+    }
+
+    this.squawkBox.reset();
+    this.squawkBox.setVoiceEnabled(this.v3LabConfig.enableVoiceComments);
+    if (this.v3LabConfig.enableSquawkBox) {
+      void this.squawkBox.fetchLiveHeadlines();
+    }
+
+    this.macroWeather = this.macroWeatherOverride ?? getDailyDefaultMacroWeather();
+
+    // 錄製宿敵影分身軌跡（單人模式自動錄製）
+    this.lastGhostRecording = null;
+    this.rivalGhostRecorder.start({
+      seed,
+      difficulty,
+      playerName: this.playerName,
+      skinId: this.skinId,
+      taunt: '欸你手在抖嗎？',
+    });
+    this.rivalGhostRunner?.reset();
+
+    // 載入韭菜墓碑林（離線立即呈現預設 12 座，連線後背景融合親友墓碑）
+    this.currentTombstoneScope =
+      this.runKind === 'daily'
+        ? `daily_${this.dailyDateKey}`
+        : this.runKind === 'scenario' && scenarioId
+          ? `scenario_${scenarioId}`
+          : `classic_${difficulty}`;
+    this.tombstoneTracker.resetRun();
+    if (this.v3LabConfig.enableTombstones) {
+      void fetchTombstonesForScope(this.currentTombstoneScope).then((entries) => {
+        this.tombstoneTracker.setEntries(entries);
+      });
+    } else {
+      this.tombstoneTracker.setEntries([]);
+    }
+
+    // 派對模式子系統初始化：連帶保證船 / 內鬼大作戰 / 地下盤口
+    if (this.isCoPilotModeActive()) {
+      const members = this.multiplayer.getMembers();
+      const selfId = this.multiplayer.getSelfId() || 'local';
+      if (this.mode === 'multi' && members.length >= 2) {
+        const hostM = members[0];
+        const partnerM = members[1];
+        this.coPilotLocalRole = selfId === hostM.id ? 'pilot' : 'leverager';
+        this.coPilotBond.reset(
+          { id: hostM.id, name: hostM.name, skinId: hostM.skinId ?? 'classic' },
+          { id: partnerM.id, name: partnerM.name, skinId: partnerM.skinId ?? 'bull' }
+        );
+      } else {
+        const localRole = this.coPilotLocalRole ?? 'pilot';
+        this.coPilotLocalRole = localRole;
+        this.coPilotBond.reset(
+          localRole === 'pilot'
+            ? { id: 'local', name: this.playerName, skinId: this.skinId }
+            : { id: 'ai_pilot', name: 'AI 駕駛員', skinId: 'bull' },
+          localRole === 'leverager'
+            ? { id: 'local', name: this.playerName, skinId: this.skinId }
+            : { id: 'ai_leverager', name: '豬隊友槓桿手', skinId: 'doge' }
+        );
+      }
+    } else {
+      this.coPilotBond.reset();
+    }
+
+    if (this.isMoleModeActive()) {
+      const selfId = this.multiplayer.getSelfId() || 'local';
+      const participants =
+        this.mode === 'multi'
+          ? this.multiplayer.getMembers().map((m) => ({
+              id: m.id,
+              name: m.name,
+              isAi: false,
+            }))
+          : [{ id: selfId, name: this.playerName, isAi: false }];
+      this.insiderMole.setupMatch(participants, { seed });
+    }
+
+    if (this.mode === 'multi') {
+      const members = this.multiplayer.getMembers();
+      this.undergroundBetting.reset(members.map((m) => ({ id: m.id, name: m.name })));
+    } else {
+      this.undergroundBetting.reset([]);
+    }
 
     // 多人模式：依房間成員順序進行垂直錯位起飛編隊，徹底消除開局重疊
     if (this.mode === 'multi') {
@@ -810,6 +1584,10 @@ export class GameEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.liveTickerFeed.disconnect();
+    this.sensors.dispose();
+    this.anchorReplay.reset();
+    this.squawkBox.stopSpeech();
     this.multiplayer.leaveRoom(false);
     this.analytics.stop();
     this.sound.dispose();
@@ -960,13 +1738,17 @@ export class GameEngine {
       this.sound.unlock();
 
       if (this.phase === 'menu') {
-        // 若正在開著多人大廳、排行榜、圖鑑、問答或造型衣櫃彈窗，不直接按 Space 誤觸單人開始
-        const lobbyOpen = !document.getElementById('overlay-lobby')?.classList.contains('hidden');
-        const lbOpen = !document.getElementById('overlay-leaderboard')?.classList.contains('hidden');
-        const codexOpen = !document.getElementById('overlay-codex')?.classList.contains('hidden');
-        const quizOpen = !document.getElementById('overlay-quiz')?.classList.contains('hidden');
-        const skinsOpen = !document.getElementById('overlay-skins')?.classList.contains('hidden');
-        if (!e.repeat && !lobbyOpen && !lbOpen && !codexOpen && !quizOpen && !skinsOpen) {
+        // 若正在開著任何彈窗（大廳、排行榜、圖鑑、問答、造型、3.0 實驗室／媒體），不直接按 Space 誤觸單人開始
+        const anyModalOpen = [
+          'overlay-lobby',
+          'overlay-leaderboard',
+          'overlay-codex',
+          'overlay-quiz',
+          'overlay-skins',
+          'overlay-v3-lab',
+          'overlay-v3-media',
+        ].some((id) => !document.getElementById(id)?.classList.contains('hidden'));
+        if (!e.repeat && !anyModalOpen) {
           this.sound.playUiClick();
           this.startNewGame(false);
         }
@@ -974,12 +1756,16 @@ export class GameEngine {
       }
 
       if (this.phase === 'gameover') {
-        const quizOpen = !document.getElementById('overlay-quiz')?.classList.contains('hidden');
-        const codexOpen = !document.getElementById('overlay-codex')?.classList.contains('hidden');
-        const lbOpen = !document.getElementById('overlay-leaderboard')?.classList.contains('hidden');
-        const skinsOpen = !document.getElementById('overlay-skins')?.classList.contains('hidden');
-        const shareOpen = !document.getElementById('overlay-share')?.classList.contains('hidden');
-        if (quizOpen || codexOpen || lbOpen || skinsOpen || shareOpen) return;
+        const anyModalOpen = [
+          'overlay-quiz',
+          'overlay-codex',
+          'overlay-leaderboard',
+          'overlay-skins',
+          'overlay-share',
+          'overlay-v3-lab',
+          'overlay-v3-media',
+        ].some((id) => !document.getElementById(id)?.classList.contains('hidden'));
+        if (anyModalOpen) return;
         if (!e.repeat && performance.now() - this.gameOverAtMs >= GAME_CONFIG.restartLockoutMs) {
           if (this.mode === 'solo') {
             this.sound.playUiClick();
@@ -991,6 +1777,13 @@ export class GameEngine {
         }
         return;
       }
+
+      const blockingPlayModal = [
+        'overlay-roguelike',
+        'overlay-mole-meeting',
+        'overlay-v3-lab',
+      ].some((id) => !document.getElementById(id)?.classList.contains('hidden'));
+      if (blockingPlayModal) return;
 
       if (this.phase === 'playing' && this.localAlive && this.countdownRemainSec <= 0) {
         this.keyThrustHeld = true;
@@ -1026,6 +1819,22 @@ export class GameEngine {
     if (e.code === 'KeyM' && !e.repeat) {
       this.toggleSfx();
       return;
+    }
+
+    // #3 即時 1x~100x 槓桿快捷鍵（Q 降槓桿 / E 升槓桿）
+    if (
+      this.phase === 'playing' &&
+      !e.repeat &&
+      (this.v3LabConfig.enableLeverageSlider || this.isCoPilotModeActive())
+    ) {
+      if (e.code === 'KeyE') {
+        this.stepLeverage(1);
+        return;
+      }
+      if (e.code === 'KeyQ') {
+        this.stepLeverage(-1);
+        return;
+      }
     }
 
     // 多人對戰中快捷發送 4 種表情彈幕 (數字鍵 1~4)
@@ -1102,17 +1911,79 @@ export class GameEngine {
       rp.hitReason = payload.hitReason;
       this.particles.emitCrashExplosion(payload.x || rp.x, payload.y || rp.y);
     }
+    this.undergroundBetting.onPlayerCrashed(payload.id, payload.name);
+    if (this.isMoleModeActive()) {
+      this.insiderMole.markPlayerCrashed(payload.id);
+    }
     this.emitHudSnapshot(this.market.sampleAt(this.cameraX));
   }
 
   private handleMultiplayerAllFinished(standings: RoomMember[]): void {
     this.finalStandings = standings;
+    this.lastBettingAwards = this.undergroundBetting.settleMatch(standings[0]?.id);
     this.phase = 'gameover';
     this.spectatingName = null;
     this.gameOverAtMs = performance.now();
     this.sound.setThrusting(false);
     this.sound.syncMusicState('gameover', this.lastEventType, false);
     this.emitHudSnapshot(this.market.sampleAt(this.cameraX));
+  }
+
+  private isCoPilotModeActive(): boolean {
+    return (
+      this.runKind === 'copilot_demo' ||
+      (this.mode === 'multi' && this.activePartyMode === 'copilot')
+    );
+  }
+
+  private isMoleModeActive(): boolean {
+    return (
+      this.runKind === 'mole_demo' ||
+      (this.mode === 'multi' && this.activePartyMode === 'mole')
+    );
+  }
+
+  private handleRemoteCoPilotAction(action: CoPilotNetAction): void {
+    if (!this.isCoPilotModeActive()) return;
+    if (action.kind === 'set_leverage') {
+      this.coPilotBond.setLeverage(action.tier);
+      this.spawnFloatingText(this.player.x, this.player.y - 24, `⚡ 隊友拉桿 ${action.tier}x！`, '#fbbf24', 1.05);
+    } else if (action.kind === 'activate_insurance') {
+      this.coPilotBond.activateInsurance();
+      this.spawnFloatingText(this.player.x, this.player.y - 24, '🛡️ 隊友開啟連帶保險！', '#38bdf8', 1.05);
+    }
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  private handleRemoteBetAction(action: BetNetAction): void {
+    if (action.kind === 'place_bet') {
+      this.undergroundBetting.registerSpectator(action.fromId, action.fromName);
+      this.undergroundBetting.placeNextCrashBet(action.fromId, action.targetId, action.amount);
+    } else if (action.kind === 'snipe_fund') {
+      this.undergroundBetting.registerSpectator(action.fromId, action.fromName);
+      this.undergroundBetting.contributeSpotlightSnipe(action.fromId, action.targetId, action.amount);
+    }
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  private handleRemoteMoleAction(action: MoleNetAction): void {
+    if (!this.isMoleModeActive()) return;
+    if (action.kind === 'sabotage') {
+      const evt = this.insiderMole.triggerMoleSabotage(action.actorId, action.sabotageKind);
+      if (evt) {
+        this.applyMoleSabotageEffect(action.sabotageKind, evt.label);
+      }
+    } else if (action.kind === 'vote') {
+      this.insiderMole.castVote(action.voterId, action.targetId);
+    }
+    this.emitHudSnapshot(this.market.sampleAt(this.player.x));
+  }
+
+  private applyMoleSabotageEffect(kind: SabotageKind, bannerText: string): void {
+    const injectType: MarketEventType = kind === 'STEALTH_CRASH' ? 'FLASH_CRASH' : 'WHIPSAW';
+    this.market.injectEventOverride(injectType, 14);
+    this.shakeTime = Math.max(this.shakeTime, 0.2);
+    this.spawnFloatingText(this.player.x, this.player.y - 34, bannerText, '#ff3366', 1.15);
   }
 
   // ==================== 主迴圈 ====================
@@ -1235,6 +2106,7 @@ export class GameEngine {
     if (this.mode === 'multi' && !this.localAlive) {
       this.elapsedSec += dt;
       this.particles.update(dt);
+      this.undergroundBetting.update(dt);
 
       const leader = this.findLeadingAliveRemote();
       if (leader) {
@@ -1258,7 +2130,15 @@ export class GameEngine {
       return;
     }
 
-    // 本地玩家正式飛行物理更新（套用 ⚡ 槓桿加速 / 🐢 慢動作看盤速度倍率）
+    // #6 Roguelike 三選一契約抽卡中暫停物理推進，待玩家選卡
+    if (this.v3LabConfig.enableRoguelike && this.roguelike.isDraftPending()) {
+      this.sound.setThrusting(false);
+      this.particles.update(dt);
+      this.updateFloatingTexts(dt);
+      return;
+    }
+
+    // 本地玩家正式飛行物理更新（套用 ⚡ 槓桿加速 / 🐢 慢動作看盤 / V3 速度倍率）
     this.stepBuffTimers(dt);
     this.updateFloatingTexts(dt);
     this.updateEmoteBubbles(dt);
@@ -1271,23 +2151,193 @@ export class GameEngine {
         this.fudAttackerName = null;
       }
     }
+    if (this.sonicBoomCooldownSec > 0) {
+      this.sonicBoomCooldownSec = Math.max(0, this.sonicBoomCooldownSec - dt);
+    }
+
+    // #13 實盤天梯：模擬/即時推演更新
+    if (this.runKind === 'live_ticker' && this.liveTickerFeed.getStatus() !== 'LIVE') {
+      this.liveTickerFeed.stepSimulated(dt);
+    }
+
+    // #15 吶喊推力＆手機陀螺儀體感融合
+    const micSample = this.sensors.sampleMicVolume();
+    const sensorSnap = this.sensors.getSnapshot();
+    if (micSample.sonicBoom && this.sonicBoomCooldownSec <= 0) {
+      this.sonicBoomCooldownSec = 1.6;
+      this.score += 150;
+      this.shakeTime = Math.max(this.shakeTime, 0.14);
+      this.particles.emitPowerupBurst(this.player.x, this.player.y, '#38bdf8', 22);
+      this.spawnFloatingText(this.player.x, this.player.y - 30, '📢 散戶情緒過熱音爆 +150！', '#38bdf8', 1.15);
+    }
+
+    // #3 即時槓桿拉桿狀態推進
+    const levState = this.v3LabConfig.enableLeverageSlider
+      ? this.leverageCtrl.update(dt)
+      : this.leverageCtrl.getState();
+
+    // #6 Roguelike 疊加修飾器
+    const rogueMods = this.v3LabConfig.enableRoguelike
+      ? this.roguelike.getModifiers()
+      : null;
 
     const baseScrollSpeed = this.getCurrentScrollSpeed();
     const speedFactor =
-      this.buffs.turboSec > 0
+      (this.buffs.turboSec > 0
         ? GAME_CONFIG.powerups.turboSpeedScale
         : this.buffs.slowMoSec > 0
           ? GAME_CONFIG.powerups.slowMoSpeedScale
-          : 1.0;
+          : 1.0) * (rogueMods ? rogueMods.speedScale : 1.0);
     const scrollSpeed = baseScrollSpeed * speedFactor;
-    const isThrusting = this.keyThrustHeld || this.pointerThrustHeld;
+
+    const rawThrusting =
+      this.keyThrustHeld ||
+      this.pointerThrustHeld ||
+      micSample.thrusting ||
+      sensorSnap.tiltThrusting;
 
     this.elapsedSec += dt;
-    stepPlayerPhysics(this.player, isThrusting, scrollSpeed, dt);
 
-    // 平滑更新 📈 量化寬鬆 QE 通道擴寬倍率
-    const targetScale = this.buffs.qeSec > 0 ? GAME_CONFIG.powerups.qeWidthScale : 1.0;
+    // #2 反重力做空鏡像世界更新
+    const preSample = this.market.sampleAt(this.player.x);
+    const shortRes = this.v3LabConfig.enableShortInvert
+      ? this.shortInvert.update({
+          dt,
+          playerX: this.player.x,
+          playerY: this.player.y,
+          playerRadius: this.player.hitboxRadius,
+          rawThrusting,
+          trend: preSample.trend,
+          scrollSpeed,
+          sampleAt: (wx) => this.market.sampleAt(wx),
+        })
+      : null;
+
+    if (shortRes?.floatingText) {
+      this.spawnFloatingText(this.player.x, this.player.y - 32, shortRes.floatingText, '#c084fc', 1.15);
+    }
+    if (shortRes?.bonusScore) {
+      this.score += shortRes.bonusScore;
+    }
+
+    const gravitySign: 1 | -1 = shortRes ? shortRes.gravitySign : 1;
+    const isThrusting = shortRes ? shortRes.effectiveThrusting : rawThrusting;
+
+    // #1 聯準會主席 Boss 戰更新
+    const powellRes = this.v3LabConfig.enablePowellBoss
+      ? this.powellBoss.update({
+          dt,
+          elapsedSec: this.elapsedSec,
+          playerX: this.player.x,
+          playerY: this.player.y,
+          playerRadius: this.player.hitboxRadius,
+          sampleCenterY: preSample.centerY,
+          sampleHalfWidth: preSample.halfWidth,
+          scrollSpeed,
+        })
+      : null;
+    if (powellRes?.floatingText) {
+      this.spawnFloatingText(this.player.x, this.player.y - 36, powellRes.floatingText, '#fbbf24', 1.15);
+    }
+    if (powellRes?.bonusScore) {
+      this.score += powellRes.bonusScore;
+    }
+    if (powellRes?.pivotTriggered) {
+      this.sound.playAchievementUnlock();
+    }
+
+    // #5 財報盲盒雙岔路更新
+    const forkRes = this.v3LabConfig.enableEarningsFork
+      ? this.earningsFork.update({
+          dt,
+          playerX: this.player.x,
+          playerY: this.player.y,
+          sampleAt: (wx) => this.market.sampleAt(wx),
+        })
+      : null;
+    if (forkRes?.floatingText) {
+      this.spawnFloatingText(
+        this.player.x,
+        this.player.y - 32,
+        forkRes.floatingText,
+        forkRes.outcome === 'beat_gold' ? '#fde047' : '#ff3366',
+        1.15
+      );
+    }
+    if (forkRes?.bonusScore) {
+      this.score += forkRes.bonusScore;
+    }
+    if (forkRes?.justEnteredBranch && forkRes.outcome === 'miss_hell') {
+      this.market.injectEventOverride('FLASH_CRASH', 14);
+    }
+
+    // 綜合計算通道縮放係數（QE × 槓桿 × 鮑爾 × 財報岔路 × Roguelike）
+    const qeScale = this.buffs.qeSec > 0 ? GAME_CONFIG.powerups.qeWidthScale : 1.0;
+    const levCorridorScale = this.v3LabConfig.enableLeverageSlider ? levState.corridorScale : 1.0;
+    const powellCorridorScale =
+      this.v3LabConfig.enablePowellBoss && this.powellBoss.isActive()
+        ? this.powellBoss.getCorridorScale()
+        : 1.0;
+    const forkCorridorScale = forkRes ? forkRes.corridorScale : 1.0;
+    const rogueCorridorScale = rogueMods ? rogueMods.corridorScale : 1.0;
+    const targetScale = Math.max(
+      0.56,
+      qeScale * levCorridorScale * powellCorridorScale * forkCorridorScale * rogueCorridorScale
+    );
     this.corridorScale += (targetScale - this.corridorScale) * Math.min(1, dt * 5.5);
+
+    // 物理推進：ETF 多火箭編隊 OR 單人（支援反重力做空＋高槓桿飄移）
+    let etfScoreMult = 1.0;
+    if (this.v3LabConfig.enableEtfFleet && this.etfFleet.isActive()) {
+      const fleetRes = this.etfFleet.update({
+        dt,
+        thrusting: isThrusting,
+        scrollSpeed,
+        corridorScale: this.corridorScale,
+        gravitySign,
+        sampleAt: (wx) => this.market.sampleAt(wx),
+      });
+      etfScoreMult = fleetRes.scoreMultiplier;
+      for (const ft of fleetRes.floatingTexts) {
+        this.spawnFloatingText(this.player.x, this.player.y - 26, ft, '#f472b6', 1.08);
+      }
+      if (fleetRes.allDestroyed) {
+        this.triggerLocalCrash('bottom', this.market.sampleAt(this.player.x));
+        return;
+      }
+      const primary = this.etfFleet.getPrimaryShip();
+      if (primary) {
+        this.player.x = primary.x;
+        this.player.y = primary.y;
+        this.player.vy = primary.vy;
+        this.player.angle = primary.angle;
+        this.player.thrusting = isThrusting;
+      }
+    } else if (gravitySign === -1) {
+      // 反重力做空物理：按住向下衝、放開向天花板浮
+      this.player.thrusting = isThrusting;
+      const drift = this.v3LabConfig.enableLeverageSlider ? levState.driftFactor : 1.0;
+      if (isThrusting) {
+        const net = (GAME_CONFIG.thrustAccel - GAME_CONFIG.gravity) * drift;
+        this.player.vy += net * dt;
+        if (this.player.vy > GAME_CONFIG.maxUpSpeed) this.player.vy = GAME_CONFIG.maxUpSpeed;
+      } else {
+        this.player.vy -= GAME_CONFIG.gravity * dt;
+        if (this.player.vy < -GAME_CONFIG.maxFallSpeed) this.player.vy = -GAME_CONFIG.maxFallSpeed;
+      }
+      this.player.x += scrollSpeed * dt;
+      this.player.y += this.player.vy * dt;
+      const targetAngle = Math.max(
+        -0.46,
+        Math.min(0.42, Math.atan2(this.player.vy, Math.max(180, scrollSpeed)) * 0.85)
+      );
+      this.player.angle += (targetAngle - this.player.angle) * Math.min(1, dt * 12);
+    } else {
+      stepPlayerPhysics(this.player, isThrusting, scrollSpeed, dt);
+      if (this.v3LabConfig.enableLeverageSlider && levState.driftFactor > 1.05) {
+        this.player.y += this.player.vy * (levState.driftFactor - 1.0) * 0.28 * dt;
+      }
+    }
 
     // 往右預先生成股票通道、華爾街障礙物與六大金融小道具
     this.market.ensureGeneratedAhead(
@@ -1333,37 +2383,242 @@ export class GameEngine {
       this.sound.syncMusicState('playing', sample.eventType, false);
       if (sample.eventType === 'SQUEEZE') this.tryUnlockCardInFlight('bollinger');
       else if (sample.eventType === 'BULL_RUN') this.tryUnlockCardInFlight('earnings');
-      else if (sample.eventType === 'FLASH_CRASH') this.tryUnlockCardInFlight('fed_rate');
-      else if (sample.eventType === 'WHIPSAW') this.tryUnlockCardInFlight('volume');
+      else if (sample.eventType === 'FLASH_CRASH') {
+        this.tryUnlockCardInFlight('fed_rate');
+        if (this.v3LabConfig.enableAnchorNews) {
+          this.anchorReplay.triggerComment('flash_crash', this.elapsedSec, this.playerName);
+        }
+      } else if (sample.eventType === 'WHIPSAW') this.tryUnlockCardInFlight('volume');
+
+      if (!this.macroWeatherOverride && this.v3LabConfig.enableMacroWeather) {
+        const pct = ((sample.price - GAME_CONFIG.startPrice) / GAME_CONFIG.startPrice) * 100;
+        this.macroWeather = resolveMacroWeather(pct);
+      }
     }
 
-    // 通道上下邊緣碰撞檢測（支援 QE 擴寬、⚡ 無敵衝刺防撞與 🛡️ 護盾免死一次！）
+    // #17 財經對講機 Squawk Box 更新
+    if (this.v3LabConfig.enableSquawkBox) {
+      const sq = this.squawkBox.update(dt);
+      if (sq.newAlert) {
+        this.spawnFloatingText(
+          this.player.x,
+          this.player.y - 44,
+          `📻 ${sq.newAlert.item.headline}`,
+          '#38bdf8',
+          1.0
+        );
+      }
+      if (sq.mutationTriggered) {
+        this.market.injectEventOverride(
+          sq.mutationTriggered.eventType,
+          Math.max(8, Math.round(sq.mutationTriggered.durationSec * 2.5))
+        );
+      }
+    }
+
+    // #8 韭菜墓碑林飛越偵測
+    if (this.v3LabConfig.enableTombstones) {
+      const newlyPassed = this.tombstoneTracker.updatePlayerProgress(this.player.x);
+      for (const tomb of newlyPassed) {
+        this.spawnFloatingText(
+          tomb.x,
+          tomb.y - 26,
+          `🪦 踏過 ${tomb.playerName} 墳頭：「${tomb.epitaph}」`,
+          '#cbd5e1',
+          0.92
+        );
+      }
+    }
+
+    // #12 宿敵影分身錄製與挑戰更新
+    this.rivalGhostRecorder.sample(this.elapsedSec, {
+      x: this.player.x,
+      y: this.player.y,
+      angle: this.player.angle,
+      thrusting: isThrusting,
+      score: Math.floor(this.score),
+    });
+    if (this.rivalGhostRunner) {
+      const ghostRes = this.rivalGhostRunner.update(
+        this.elapsedSec,
+        dt,
+        this.player.x,
+        Math.floor(this.score)
+      );
+      if (ghostRes.justAvenged) {
+        this.sound.playAchievementUnlock();
+        this.spawnFloatingText(
+          this.player.x,
+          this.player.y - 36,
+          '🧋 反超宿敵！珍奶討債打臉證書解鎖！',
+          '#fde047',
+          1.22
+        );
+      }
+    }
+
+    // 暫時套用鮑爾通膨膨脹變胖後的 hitbox 判定
+    const origHitbox = this.player.hitboxRadius;
+    const bossHitboxScale =
+      this.v3LabConfig.enablePowellBoss && this.powellBoss.isActive()
+        ? this.powellBoss.getRocketHitboxScale()
+        : 1.0;
+    this.player.hitboxRadius = origHitbox * bossHitboxScale;
+
+    // 通道上下邊緣碰撞檢測（支援 QE/V3 縮放、無敵衝刺、降息 Pivot 無敵、大戶畫線護盤、連帶保險與停損護盾！）
     const collision = evaluateTrackCollision(this.player, sample, this.corridorScale);
+    this.player.hitboxRadius = origHitbox;
     this.player.dangerTop = collision.dangerTop;
     this.player.dangerBottom = collision.dangerBottom;
 
-    if (collision.collided) {
+    const isInvincibleNow =
+      this.buffs.turboSec > 0 ||
+      this.buffs.invincibleSec > 0 ||
+      (this.v3LabConfig.enablePowellBoss && this.powellBoss.isPivotInvincible());
+
+    // 若啟用 ETF 多火箭編隊則已由編隊個別判定，單艦才走此處通道碰撞
+    if (!(this.v3LabConfig.enableEtfFleet && this.etfFleet.isActive()) && collision.collided) {
       const effectiveHalf = sample.halfWidth * this.corridorScale;
-      const safeMargin = this.player.hitboxRadius + 6;
+      const safeMargin = origHitbox + 6;
       const clampedY =
         collision.hitCause === 'top'
           ? sample.centerY - effectiveHalf + safeMargin
           : sample.centerY + effectiveHalf - safeMargin;
 
-      if (this.buffs.turboSec > 0 || this.buffs.invincibleSec > 0) {
-        // 無敵衝刺或保護期內：自動安全貼邊回彈，絕不暴斃
+      if (isInvincibleNow) {
         this.player.y = clampedY;
-        this.player.vy = collision.hitCause === 'top' ? Math.max(40, -this.player.vy * 0.35) : Math.min(-40, -this.player.vy * 0.35);
+        this.player.vy =
+          collision.hitCause === 'top'
+            ? Math.max(40, -this.player.vy * 0.35)
+            : Math.min(-40, -this.player.vy * 0.35);
+      } else if (
+        collision.hitCause === 'bottom' &&
+        this.v3LabConfig.enableRoguelike &&
+        this.roguelike.hasContract('WHALE_SUPPORT')
+      ) {
+        // #6 《大戶畫線護盤》下軌撞牆免死扣 20% 分數！
+        const whale = this.roguelike.triggerWhaleSupportSave(Math.floor(this.score));
+        if (whale.saved) {
+          this.score = Math.max(0, this.score - whale.scoreDeducted);
+          this.player.y = sample.centerY + effectiveHalf - 26;
+          this.player.vy = -135;
+          this.buffs.invincibleSec = Math.max(this.buffs.invincibleSec, 0.9);
+          this.shakeTime = 0.22;
+          this.sound.playShieldBreak();
+          this.spawnFloatingText(this.player.x, this.player.y - 26, whale.message, '#2dd4bf', 1.15);
+        } else if (this.buffs.hasShield) {
+          this.consumeShieldSave(
+            sample.centerY + effectiveHalf - 24,
+            -115,
+            '🛡️ 觸發停損・免死一次！'
+          );
+        } else {
+          this.triggerLocalCrash(collision.hitCause, sample);
+          return;
+        }
+      } else if (this.isCoPilotModeActive() && this.coPilotBond.consumeInsuranceSave()) {
+        this.player.y = clampedY;
+        this.player.vy = collision.hitCause === 'top' ? 110 : -110;
+        this.buffs.invincibleSec = Math.max(this.buffs.invincibleSec, 1.1);
+        this.sound.playShieldBreak();
+        this.spawnFloatingText(this.player.x, this.player.y - 26, '🛡️ 連帶保險免死救駕！', '#38bdf8', 1.18);
       } else if (this.buffs.hasShield) {
-        // 🛡️ 觸發停損護盾免死一次！
         this.consumeShieldSave(
-          collision.hitCause === 'top' ? sample.centerY - effectiveHalf + 24 : sample.centerY + effectiveHalf - 24,
+          collision.hitCause === 'top'
+            ? sample.centerY - effectiveHalf + 24
+            : sample.centerY + effectiveHalf - 24,
           collision.hitCause === 'top' ? 115 : -115,
           '🛡️ 觸發停損・免死一次！'
         );
       } else {
         this.triggerLocalCrash(collision.hitCause, sample);
         return;
+      }
+    }
+
+    // 鮑爾升息雷射或做空軋空巨彈命中判定
+    if (!isInvincibleNow && (powellRes?.laserHitPlayer || shortRes?.squeezeHitPlayer)) {
+      if (this.buffs.hasShield) {
+        this.consumeShieldSave(
+          this.player.y,
+          0,
+          powellRes?.laserHitPlayer ? '🛡️ 護盾擋下升息雷射！' : '🛡️ 護盾彈開軋空巨彈！'
+        );
+      } else {
+        this.triggerLocalCrash(
+          powellRes?.laserHitPlayer ? 'obstacle_gate' : 'top',
+          sample
+        );
+        return;
+      }
+    }
+
+    // #6 Roguelike 更新（每 25 秒抽卡、SEC 警車逮捕、當沖手抖光球轟碎障礙、無限避險補盾）
+    let rogueScoreMult = 1.0;
+    if (this.v3LabConfig.enableRoguelike) {
+      const nearDangerEdge = Math.max(collision.dangerTop, collision.dangerBottom) > 0.35;
+      const rRes = this.roguelike.update({
+        dt,
+        elapsedSec: this.elapsedSec,
+        playerX: this.player.x,
+        playerY: this.player.y,
+        thrusting: isThrusting,
+        scrollSpeed,
+        baseScrollSpeed,
+        inAlphaZone: collision.inAlphaZone,
+        nearDangerEdge,
+      });
+      rogueScoreMult = rRes.effectiveScoreMultiplier;
+      if (rRes.scoreDrainAmount > 0) {
+        this.score = Math.max(0, this.score - rRes.scoreDrainAmount);
+      }
+      if (rRes.autoShieldGranted) {
+        this.buffs.hasShield = true;
+      }
+      if (rRes.daytraderOverheated) {
+        this.player.vy = Math.max(this.player.vy, 95);
+      }
+      if (rRes.floatingText) {
+        this.spawnFloatingText(this.player.x, this.player.y - 34, rRes.floatingText, '#fbbf24', 1.15);
+      }
+      if (rRes.secBusted) {
+        this.triggerLocalCrash('obstacle_gate', sample);
+        return;
+      }
+      // 當沖買盤光球轟碎前方障礙物
+      if (this.obstacles.isEnabled()) {
+        for (const pulse of this.roguelike.getPulses()) {
+          for (const obs of this.obstacles.getObstacles()) {
+            if (Math.abs(pulse.x - obs.x) < 28 && Math.abs(pulse.y - obs.baseY) < 48) {
+              this.obstacles.removeObstacleById(obs.id);
+              this.score += 120;
+              this.particles.emitPowerupBurst(obs.x, pulse.y, '#fde047', 16);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // #7 雙人連帶保證船與 #10 盤中內鬼與 #9 地下盤口每幀更新
+    if (this.isCoPilotModeActive()) {
+      this.coPilotBond.update(dt);
+      this.coPilotBond.recordPilotFrame(
+        dt,
+        collision.inAlphaZone,
+        Math.max(collision.dangerTop, collision.dangerBottom) > 0.3
+      );
+    }
+    if (this.mode === 'multi') {
+      this.undergroundBetting.update(dt);
+    }
+    if (this.isMoleModeActive()) {
+      const mRes = this.insiderMole.update(dt, 45 * dt);
+      if (mRes.aiSabotage) {
+        this.applyMoleSabotageEffect(mRes.aiSabotage.kind, mRes.aiSabotage.label);
+      }
+      if (mRes.meetingStarted) {
+        this.spawnFloatingText(this.player.x, this.player.y - 36, '🗳️ 緊急股東大會！6 秒公投抓內鬼！', '#fbbf24', 1.18);
       }
     }
 
@@ -1384,8 +2639,8 @@ export class GameEngine {
           this.sound.playObstacleSmash();
           this.particles.emitPowerupBurst(obsHit.obstacle.x, this.player.y, '#fde047', 26);
           this.spawnFloatingText(this.player.x, this.player.y - 26, `⚡ 撞碎障礙 +${bonus}`, '#fde047', 1.15);
-        } else if (this.buffs.invincibleSec > 0) {
-          // 保護期內無敵穿過
+        } else if (isInvincibleNow) {
+          // 保護期或降息 Pivot 內無敵穿過
         } else if (this.buffs.hasShield) {
           this.obstacles.removeObstacleById(obsHit.obstacle.id);
           this.consumeShieldSave(this.player.y, 0, '🛡️ 護盾擋下傷害！');
@@ -1396,12 +2651,21 @@ export class GameEngine {
       }
     }
 
-    // 近邊危險雷達警示音（無敵期間不吵人）
-    const maxDanger =
-      this.buffs.turboSec > 0 || this.buffs.invincibleSec > 0
-        ? 0
-        : Math.max(collision.dangerTop, collision.dangerBottom);
+    // 近邊危險雷達警示音＋手機貼邊震動＋名嘴緊張嘴砲
+    const maxDanger = isInvincibleNow
+      ? 0
+      : Math.max(collision.dangerTop, collision.dangerBottom);
     this.sound.updateDangerProximity(maxDanger, dt);
+    if (maxDanger > 0.35) {
+      this.sensors.triggerEdgeVibration(maxDanger);
+      if (
+        this.v3LabConfig.enableAnchorNews &&
+        this.elapsedSec - this.lastAnchorDangerSec > 6.5
+      ) {
+        this.lastAnchorDangerSec = this.elapsedSec;
+        this.anchorReplay.triggerComment('near_miss', this.elapsedSec, this.playerName);
+      }
+    }
 
     // 精準跟單倍率與音效
     if (collision.inAlphaZone && !this.wasInAlphaZone) {
@@ -1420,13 +2684,48 @@ export class GameEngine {
       this.sound.playComboDrop();
     }
 
-    // 得分計算（⚡ 槓桿衝刺期間額外享 x2 倍分數！）
+    // 得分計算（套用槓桿 / 做空 / 鮑爾 / ETF / Roguelike / 連帶保證船全倍率！）
     const preset = DIFFICULTY_PRESETS[this.difficulty];
     const eventBonus = MARKET_EVENTS[sample.eventType].scoreBonus;
     const turboMult = this.buffs.turboSec > 0 ? GAME_CONFIG.powerups.turboScoreMult : 1.0;
+    const levMult = this.v3LabConfig.enableLeverageSlider ? levState.scoreMultiplier : 1.0;
+    const shortMult = shortRes ? shortRes.scoreMultiplier : 1.0;
+    const powellMult =
+      this.v3LabConfig.enablePowellBoss && this.powellBoss.isActive()
+        ? this.powellBoss.getScoreMultiplier()
+        : 1.0;
+    const coPilotMult = this.isCoPilotModeActive()
+      ? Math.max(1, Math.sqrt(this.coPilotBond.getState().leverage))
+      : 1.0;
     const basePointsPerSec = 18;
     this.score +=
-      basePointsPerSec * preset.scoreMultiplier * this.player.combo * eventBonus * turboMult * dt;
+      basePointsPerSec *
+      preset.scoreMultiplier *
+      this.player.combo *
+      eventBonus *
+      turboMult *
+      levMult *
+      shortMult *
+      powellMult *
+      etfScoreMult *
+      rogueScoreMult *
+      coPilotMult *
+      dt;
+
+    // #11 錄製 3 秒鬼畜爆倉快訊回放關鍵影格
+    if (this.v3LabConfig.enableAnchorNews) {
+      this.anchorReplay.recordFrame({
+        t: this.elapsedSec,
+        x: this.player.x,
+        y: this.player.y,
+        angle: this.player.angle,
+        price: sample.price,
+        trend: sample.trend,
+        thrusting: isThrusting,
+        upperY: sample.centerY - sample.halfWidth * this.corridorScale,
+        lowerY: sample.centerY + sample.halfWidth * this.corridorScale,
+      });
+    }
 
     // 尾跡記錄
     this.player.trail.push({
@@ -1456,11 +2755,13 @@ export class GameEngine {
       this.particles.emitTurboTrail(this.player.x, this.player.y);
     } else if (isThrusting) {
       const localSkin = getSkinById(this.skinId);
+      const trailStyle = this.tycoonHq.getState().equippedTrailId;
       this.particles.emitRocketThrust(
         this.player.x,
         this.player.y,
         this.player.angle,
-        localSkin.particleColors
+        localSkin.particleColors,
+        trailStyle
       );
     }
     if (collision.inAlphaZone) {
@@ -1544,6 +2845,7 @@ export class GameEngine {
 
     switch (item.kind) {
       case 'DIVIDEND': {
+        this.dividendPickupsThisRun += 1;
         const pts = Math.round(GAME_CONFIG.powerups.dividendBasePoints * this.player.combo);
         this.score += pts;
         this.spawnFloatingText(item.x, item.y - 14, `+$${pts}`, '#fde047', 1.0);
@@ -1551,6 +2853,13 @@ export class GameEngine {
         break;
       }
       case 'SHIELD': {
+        if (this.v3LabConfig.enableEtfFleet && this.etfFleet.isActive()) {
+          const sample = this.market.sampleAt(this.player.x);
+          const revived = this.etfFleet.rebalanceRevive(this.player.x, sample.centerY, sample.halfWidth);
+          if (revived > 0) {
+            this.spawnFloatingText(item.x, item.y - 34, `♻️ ETF 再平衡復活 ${revived} 艘！`, '#00ff88', 1.15);
+          }
+        }
         if (this.buffs.hasShield) {
           const pts = Math.round(GAME_CONFIG.powerups.shieldDuplicateBonus * this.player.combo);
           this.score += pts;
@@ -1734,7 +3043,10 @@ export class GameEngine {
   private triggerLocalCrash(cause: HitCause, sample: TrackSample): void {
     this.localAlive = false;
     this.hitCause = cause;
-    this.hitReason = formatHitCauseReason(cause);
+    this.hitReason =
+      this.v3LabConfig.enableLeverageSlider && this.leverageCtrl.getActiveTier() > 1
+        ? this.leverageCtrl.getLiquidationReason(cause)
+        : formatHitCauseReason(cause);
     this.keyThrustHeld = false;
     this.pointerThrustHeld = false;
     this.wasThrusting = false;
@@ -1744,6 +3056,48 @@ export class GameEngine {
     this.sound.playCrash();
     this.sound.setMusicTempoModifier(0, 1.0);
     this.particles.emitCrashExplosion(this.player.x, this.player.y);
+
+    const finalScore = Math.floor(this.score);
+
+    // #11 凍結 3 秒鬼畜爆倉快訊回放
+    if (this.v3LabConfig.enableAnchorNews) {
+      this.anchorReplay.freezeCrashReplay({
+        playerName: this.playerName,
+        hitReason: this.hitReason,
+        score: finalScore,
+        elapsedSec: this.elapsedSec,
+      });
+    }
+
+    // #12 封裝本局宿敵影分身錄製（方便一鍵分享踢館短連結）
+    this.lastGhostRecording = this.rivalGhostRecorder.finalize({
+      finalScore,
+      elapsedSec: this.elapsedSec,
+      crashX: this.player.x,
+      crashY: this.player.y,
+      hitReason: this.hitReason,
+    });
+
+    // #18 爆倉當下立即產生「平行時空對帳單」（不等單人復活延遲寫榜）
+    this.lastWhatIfReceipt = computeWhatIfReceipt(
+      finalScore,
+      this.peakPrice,
+      this.elapsedSec
+    );
+
+    // #7 雙人連帶保證船結算《爆倉絕交協議書》
+    if (this.isCoPilotModeActive()) {
+      this.coPilotBond.finalizeCrash(this.hitReason, finalScore);
+    }
+
+    // #9 多人地下盤口登記淘汰者為觀戰莊家
+    if (this.mode === 'multi') {
+      const selfId = this.multiplayer.getSelfId() || 'local';
+      this.undergroundBetting.onPlayerCrashed(selfId, this.playerName);
+      if (this.isMoleModeActive()) {
+        this.insiderMole.markPlayerCrashed(selfId);
+      }
+    }
 
     // 依本局情境智慧挑出「盤後復盤小卡」並自動解鎖該知識
     const reviewCard = pickReviewCardForRun(
@@ -1758,7 +3112,6 @@ export class GameEngine {
     this.reviewCardId = reviewCard.id;
     this.reviewCardIsNew = this.codex.unlock(reviewCard.id);
 
-    const finalScore = Math.floor(this.score);
     const canReviveNow = this.mode === 'solo' && !this.usedQuizRevive && finalScore > 0;
 
     if (canReviveNow) {
@@ -1854,6 +3207,27 @@ export class GameEngine {
       }
     }
 
+    const hqState = this.tycoonHq.getState();
+    const hqLevel = this.tycoonHq.getCurrentLevel();
+    const sensorSnap = this.sensors.getSnapshot();
+    const activeSnipe = this.undergroundBetting.getActiveSnipe();
+    let spotlightTargetWorldPos: { x: number; y: number } | null = null;
+    if (activeSnipe) {
+      const selfId = this.multiplayer.getSelfId() || 'local';
+      if (activeSnipe.targetId === selfId) {
+        spotlightTargetWorldPos = { x: this.player.x, y: this.player.y };
+      } else {
+        const rp = this.remotePlayers.get(activeSnipe.targetId);
+        if (rp) spotlightTargetWorldPos = { x: rp.x, y: rp.y };
+      }
+    }
+
+    const coState = this.coPilotBond.getState();
+    const rocketVisualScale =
+      this.v3LabConfig.enablePowellBoss && this.powellBoss.isActive()
+        ? this.powellBoss.getRocketHitboxScale()
+        : 1.0;
+
     this.renderer.render({
       width: this.width,
       height: this.height,
@@ -1885,6 +3259,34 @@ export class GameEngine {
       crashFlash: this.crashFlash,
       isDead: !this.localAlive || this.phase === 'gameover',
       awaitingLaunch: this.phase === 'playing' && (this.awaitingLaunch || this.countdownRemainSec > 0),
+      v3: {
+        hqLevel: hqLevel.level,
+        hqDecorIds: hqState.ownedDecorIds,
+        macroWeather: this.v3LabConfig.enableMacroWeather ? this.macroWeather : null,
+        insiderPreviewSec: this.v3LabConfig.enableRoguelike
+          ? this.roguelike.getModifiers().insiderPreviewSec
+          : 0,
+        tombstones: this.v3LabConfig.enableTombstones ? this.tombstoneTracker.getEntries() : [],
+        tombstonesPassedIds: this.tombstoneTracker.getPassedIds(),
+        earningsForks: this.v3LabConfig.enableEarningsFork ? this.earningsFork.getForks() : [],
+        shortInvertState: this.v3LabConfig.enableShortInvert ? this.shortInvert.getState() : null,
+        powellBossState: this.v3LabConfig.enablePowellBoss ? this.powellBoss.getState() : null,
+        rivalGhostRunner: this.rivalGhostRunner,
+        etfShips: this.v3LabConfig.enableEtfFleet && this.etfFleet.isActive() ? this.etfFleet.getShips() : [],
+        coPilotTether: this.isCoPilotModeActive()
+          ? {
+              active: true,
+              leverage: coState.leverage,
+              hasInsurance: coState.insuranceShieldActive,
+            }
+          : null,
+        leverageState: this.v3LabConfig.enableLeverageSlider ? this.leverageCtrl.getState() : null,
+        roguelikeManager: this.v3LabConfig.enableRoguelike ? this.roguelike : null,
+        activeSpotlightSnipe: activeSnipe,
+        spotlightTargetWorldPos,
+        lowBatteryMarginCall: sensorSnap.lowBatteryMarginCall,
+        rocketVisualScale,
+      },
     });
   }
 
@@ -1900,6 +3302,22 @@ export class GameEngine {
         scenarioProgress = Math.max(0, Math.min(1, this.player.x / sc.targetSurviveX));
       }
     }
+
+    const liveSnap = this.runKind === 'live_ticker' ? this.liveTickerFeed.getSnapshot() : null;
+    const levState = this.leverageCtrl.getState();
+    const shortState = this.shortInvert.getState();
+    const powellState = this.powellBoss.getState();
+    const activeFork = this.v3LabConfig.enableEarningsFork
+      ? this.earningsFork.getActiveFork(this.player.x)
+      : null;
+    const squawkAlert = this.v3LabConfig.enableSquawkBox ? this.squawkBox.getActiveAlert() : null;
+    const sensorSnap = this.sensors.getSnapshot();
+    const hqState = this.tycoonHq.getState();
+    const hqLevel = this.tycoonHq.getCurrentLevel();
+    const coState = this.coPilotBond.getState();
+    const selfId = this.multiplayer.getSelfId() || 'local';
+    const wallet = this.undergroundBetting.getWallet(selfId);
+    const activeSnipe = this.undergroundBetting.getActiveSnipe();
 
     this.callbacks.onHudUpdate({
       phase: this.phase,
@@ -1953,6 +3371,61 @@ export class GameEngine {
       fudAlertSec: this.fudAlertSec,
       fudAttackerName: this.fudAttackerName,
       emoteCooldownSec: this.emoteCooldownSec,
+      // V3 3.0 HUD 欄位
+      v3LabConfig: { ...this.v3LabConfig },
+      partyMode: this.activePartyMode,
+      liveTickerSymbol: this.liveTickerSymbol,
+      liveTickerStatus: liveSnap ? liveSnap.status : null,
+      liveTickerPrice: liveSnap ? liveSnap.price : null,
+      customChartName: this.customChartCurve ? this.customChartCurve.name : null,
+      leverageTier: this.v3LabConfig.enableLeverageSlider ? levState.activeTier : 1,
+      leverageSlippingDown: this.v3LabConfig.enableLeverageSlider && levState.isSlippingDown,
+      leverageWolfAura: this.v3LabConfig.enableLeverageSlider && levState.wolfAuraActive,
+      shortInvertActive: this.v3LabConfig.enableShortInvert && shortState.isShortMode,
+      shortMarginCallSec: this.v3LabConfig.enableShortInvert ? shortState.marginCallRemainingSec : 0,
+      powellActive: this.v3LabConfig.enablePowellBoss && powellState.active,
+      powellQuote: this.v3LabConfig.enablePowellBoss ? powellState.quoteText : '',
+      powellHits: this.v3LabConfig.enablePowellBoss ? powellState.hitsLanded : 0,
+      powellPivotSec: this.v3LabConfig.enablePowellBoss ? powellState.pivotRewardSec : 0,
+      etfFleetActive: this.v3LabConfig.enableEtfFleet && this.etfFleet.isActive(),
+      etfAliveCount: this.v3LabConfig.enableEtfFleet ? this.etfFleet.getAliveCount() : 0,
+      earningsForkBanner: activeFork ? `${activeFork.companyName}｜${activeFork.rumorText}` : null,
+      roguelikeDraftPending: this.v3LabConfig.enableRoguelike && this.roguelike.isDraftPending(),
+      roguelikeDraftChoices: this.v3LabConfig.enableRoguelike
+        ? this.roguelike.getDraftChoices()
+        : [],
+      roguelikeActiveContracts: this.v3LabConfig.enableRoguelike
+        ? this.roguelike.getActiveContracts()
+        : [],
+      roguelikeWhaleSaves: this.v3LabConfig.enableRoguelike
+        ? this.roguelike.getModifiers().whaleSavesRemaining
+        : 0,
+      tombstonesPassedCount: this.tombstoneTracker.getPassedCount(),
+      tombstoneBragText: this.tombstoneTracker.getBragBadgeText(),
+      anchorTickerText: this.v3LabConfig.enableAnchorNews
+        ? this.anchorReplay.getCurrentTickerText()
+        : '',
+      squawkHeadline: squawkAlert ? squawkAlert.item.headline : null,
+      squawkCountdownSec: squawkAlert ? squawkAlert.countdownSec : 0,
+      macroWeatherLabel: this.macroWeather.label,
+      macroWeatherIcon: this.macroWeather.icon,
+      lowBatteryMarginCall: sensorSnap.lowBatteryMarginCall,
+      micModeActive: sensorSnap.micEnabled,
+      micVolume: sensorSnap.micVolume,
+      tiltModeActive: sensorSnap.tiltEnabled,
+      hqCashUsd: hqState.cashUsd,
+      hqLevelName: hqLevel.name,
+      hqLevelIcon: hqLevel.icon,
+      rivalGhostName: this.rivalGhostRunner ? this.rivalGhostRunner.getRecording().playerName : null,
+      rivalGhostAvenged: this.rivalGhostRunner ? this.rivalGhostRunner.isAvenged() : false,
+      coPilotActive: this.isCoPilotModeActive(),
+      coPilotRole: this.coPilotLocalRole,
+      coPilotLeverage: coState.leverage,
+      coPilotHasInsurance: coState.insuranceShieldActive,
+      moleActive: this.isMoleModeActive(),
+      moleHud: this.isMoleModeActive() ? this.insiderMole.getHudSnapshot(selfId) : null,
+      spectatorChips: wallet ? wallet.chips : 0,
+      activeSpotlightTargetName: activeSnipe ? activeSnipe.targetName : null,
     });
   }
 }

@@ -10,12 +10,16 @@ import type {
   TrackSample,
   TrendDirection,
 } from './types';
+import type { LiveTickerFeed } from './v3/liveTickerTrack';
+import { sampleCustomChartSlope, type CustomChartCurve } from './v3/snapChartTrack';
 
 export interface GeneratorOptions {
   difficulty?: DifficultyId;
   rng?: () => number;
   seed?: number;
   scenarioId?: ScenarioId | null;
+  liveFeed?: LiveTickerFeed | null;
+  customChart?: CustomChartCurve | null;
 }
 
 /**
@@ -48,6 +52,11 @@ export class StockMarketGenerator {
   private currentHalfWidth: number;
   private estimatedScrollSpeed: number;
   private activeScenario: HistoricalScenario | null = null;
+  private liveFeed: LiveTickerFeed | null = null;
+  private customChart: CustomChartCurve | null = null;
+  private customChartSpanPx = 9600;
+  private overrideEvent: MarketEventType | null = null;
+  private overrideSegmentsLeft = 0;
 
   constructor(options: GeneratorOptions = {}) {
     this.preset = DIFFICULTY_PRESETS[options.difficulty ?? 'trader'];
@@ -55,22 +64,62 @@ export class StockMarketGenerator {
       options.rng ?? (options.seed !== undefined ? createSeededRng(options.seed) : Math.random);
     this.currentHalfWidth = this.preset.startHalfWidth;
     this.estimatedScrollSpeed = this.preset.baseScrollSpeed;
+    this.liveFeed = options.liveFeed ?? null;
+    this.customChart = options.customChart ?? null;
     this.reset(options.difficulty ?? 'trader', options.seed, options.scenarioId ?? null);
+  }
+
+  public setLiveTickerFeed(feed: LiveTickerFeed | null): void {
+    this.liveFeed = feed;
+    if (feed) {
+      this.customChart = null;
+    }
+  }
+
+  public setCustomChart(curve: CustomChartCurve | null, spanPx = 9600): void {
+    this.customChart = curve;
+    this.customChartSpanPx = Math.max(2400, spanPx);
+    if (curve) {
+      this.liveFeed = null;
+    }
+  }
+
+  /**
+   * 由財經對講機 Squawk Box 或盤中內鬼破壞注入強制事件波段
+   */
+  public injectEventOverride(eventType: MarketEventType, durationSegments = 14): void {
+    this.overrideEvent = eventType;
+    this.overrideSegmentsLeft = Math.max(2, Math.round(durationSegments));
+    this.currentEvent = eventType;
+    this.slopeHoldSegments = 0;
   }
 
   public reset(
     difficulty: DifficultyId = this.preset.id,
     seed?: number,
-    scenarioId: ScenarioId | null = null
+    scenarioId: ScenarioId | null = null,
+    externalSource?: {
+      liveFeed?: LiveTickerFeed | null;
+      customChart?: CustomChartCurve | null;
+    }
   ): void {
     this.preset = DIFFICULTY_PRESETS[difficulty];
     this.activeScenario = scenarioId ? SCENARIO_MAP[scenarioId] ?? null : null;
+    if (externalSource !== undefined) {
+      this.liveFeed = externalSource.liveFeed ?? null;
+      this.customChart = externalSource.customChart ?? null;
+    } else if (scenarioId !== null) {
+      this.liveFeed = null;
+      this.customChart = null;
+    }
     if (seed !== undefined) {
       this.rng = createSeededRng(seed);
     }
     this.points = [];
     this.currentEvent = 'NORMAL';
     this.eventSegmentsLeft = 26;
+    this.overrideEvent = null;
+    this.overrideSegmentsLeft = 0;
     this.currentSlope = 0;
     this.targetSlope = 0;
     this.slopeHoldSegments = 0;
@@ -255,7 +304,51 @@ export class StockMarketGenerator {
       ? getScenarioPhaseAt(this.activeScenario, nextX)
       : null;
 
-    if (scenarioPhase) {
+    if (this.overrideSegmentsLeft > 0 && this.overrideEvent) {
+      // 財經對講機或盤中內鬼破壞注入強制波段
+      this.currentEvent = this.overrideEvent;
+      this.overrideSegmentsLeft--;
+      if (this.overrideSegmentsLeft <= 0) {
+        this.overrideEvent = null;
+      }
+      this.slopeHoldSegments--;
+      if (this.slopeHoldSegments <= 0) {
+        this.pickTargetSlope(minUpSlope, maxDownSlope, prev.price);
+      }
+    } else if (this.liveFeed) {
+      // #13 實盤天梯：將即時行情斜率正規化映射到火箭物理可通關範圍
+      const rawLiveSlope = this.liveFeed.getNextTrackSlope();
+      const clampedRatio = Math.max(-0.92, Math.min(0.92, rawLiveSlope));
+      this.targetSlope =
+        clampedRatio < 0
+          ? minUpSlope * Math.abs(clampedRatio)
+          : maxDownSlope * clampedRatio;
+      this.currentEvent =
+        clampedRatio < -0.52
+          ? 'BULL_RUN'
+          : clampedRatio > 0.52
+            ? 'FLASH_CRASH'
+            : Math.abs(clampedRatio) < 0.14
+              ? 'SQUEEZE'
+              : 'NORMAL';
+    } else if (this.customChart) {
+      // #14 套牢照妖鏡：依玩家截圖／手繪曲線採樣安全可通關斜率
+      const progress01 = Math.max(
+        0,
+        ((nextX - GAME_CONFIG.launchRunwayDistance) / this.customChartSpanPx) % 1
+      );
+      const rawChartSlope = sampleCustomChartSlope(this.customChart, progress01, 0.9);
+      this.targetSlope =
+        rawChartSlope < 0
+          ? minUpSlope * Math.min(0.92, Math.abs(rawChartSlope))
+          : maxDownSlope * Math.min(0.92, rawChartSlope);
+      this.currentEvent =
+        rawChartSlope < -0.45
+          ? 'BULL_RUN'
+          : rawChartSlope > 0.45
+            ? 'FLASH_CRASH'
+            : 'NORMAL';
+    } else if (scenarioPhase) {
       // 真實金融史名場面劇本波段驅動
       this.currentEvent = scenarioPhase.eventType;
       this.slopeHoldSegments--;

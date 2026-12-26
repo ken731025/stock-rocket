@@ -120,6 +120,58 @@
       <!-- 生效中的金融道具 Buff 狀態列（無道具時自動隱藏） -->
       <div id="buff-bar" class="buff-bar hidden" aria-live="polite"></div>
 
+      <!-- 3.0 飛行中頂部新聞跑馬燈（台味名嘴 / 鮑爾 / 財經對講機 / 實盤行情） -->
+      <div id="v3-news-ticker" class="v3-news-ticker hidden" aria-live="polite">
+        <span id="v3-news-ticker-badge" class="v3-news-badge">LIVE</span>
+        <span id="v3-news-ticker-text" class="v3-news-text"></span>
+      </div>
+
+      <!-- 3.0 1x~100x 即時歐印槓桿拉桿 -->
+      <div id="v3-leverage-bar" class="v3-leverage-bar hidden" aria-label="即時槓桿倍率">
+        <span class="v3-lev-label">槓桿 <small class="mono">(Q/E)</small></span>
+        <div class="v3-lev-btns">
+          <button type="button" class="lev-btn active" data-lev="1">1x</button>
+          <button type="button" class="lev-btn" data-lev="5">5x</button>
+          <button type="button" class="lev-btn" data-lev="20">20x</button>
+          <button type="button" class="lev-btn" data-lev="50">50x</button>
+          <button type="button" class="lev-btn lev-100" data-lev="100">100x</button>
+        </div>
+        <span id="v3-lev-status" class="v3-lev-status mono"></span>
+      </div>
+
+      <!-- 3.0 雙人連帶保證船控制列 -->
+      <div id="v3-copilot-bar" class="v3-copilot-bar hidden" aria-label="雙人連帶船控制">
+        <span id="v3-copilot-role" class="v3-cp-role">⛓️ 連帶保證船</span>
+        <div class="v3-lev-btns">
+          <button type="button" class="copilot-lev-btn active" data-cplev="1">1x</button>
+          <button type="button" class="copilot-lev-btn" data-cplev="5">5x</button>
+          <button type="button" class="copilot-lev-btn" data-cplev="20">20x</button>
+          <button type="button" class="copilot-lev-btn" data-cplev="50">50x</button>
+          <button type="button" class="copilot-lev-btn lev-100" data-cplev="100">100x</button>
+        </div>
+        <button id="btn-copilot-insurance" type="button" class="v3-cp-ins-btn">🛡️ 啟動保險</button>
+      </div>
+
+      <!-- 3.0 盤中內鬼狼人殺 HUD 與破壞技能列 -->
+      <div id="v3-mole-bar" class="v3-mole-bar hidden" aria-label="內鬼狼人殺狀態">
+        <span id="v3-mole-role" class="v3-mole-role">🕵️ 身分確認中</span>
+        <span id="v3-mole-cap" class="mono v3-mole-cap">市值 0 / 6000</span>
+        <div id="v3-mole-actions" class="v3-mole-actions hidden">
+          <button id="btn-mole-sabotage-crash" type="button" class="v3-mole-skill-btn">💣 偷襲閃崩</button>
+          <button id="btn-mole-sabotage-fake" type="button" class="v3-mole-skill-btn">🎭 假突破</button>
+        </div>
+      </div>
+
+      <!-- 3.0 華爾街地下盤口（多人淘汰觀戰下注＆聚光燈狙擊） -->
+      <aside id="v3-betting-panel" class="v3-betting-panel hidden" aria-label="華爾街地下盤口">
+        <div class="v3-bet-head">
+          <span>🎲 地下盤口</span>
+          <span id="v3-bet-chips" class="mono accent-gold">1,000 籌碼</span>
+        </div>
+        <div id="v3-bet-snipe-status" class="v3-bet-snipe-status hidden"></div>
+        <div id="v3-bet-targets" class="v3-bet-targets"></div>
+      </aside>
+
       <!-- 多人模式即時存活排行 -->
       <aside id="multi-live-board" class="multi-live-board hidden" aria-label="多人即時排行">
         <div class="multi-live-title">LIVE 對戰排行</div>
@@ -253,15 +305,18 @@
             </div>
 
             <div class="difficulty-section">
-              <div class="mode-tabs" role="tablist" aria-label="遊戲模式選擇">
+              <div class="mode-tabs four-cols" role="tablist" aria-label="遊戲模式選擇">
                 <button type="button" class="mode-tab active" data-run-tab="classic">
-                  🚀 經典模式
+                  🚀 經典
                 </button>
                 <button type="button" class="mode-tab" data-run-tab="daily">
-                  📅 每日挑戰
+                  📅 每日
                 </button>
                 <button type="button" class="mode-tab" data-run-tab="scenario">
-                  📈 歷史戰役
+                  📈 歷史
+                </button>
+                <button type="button" class="mode-tab mode-tab-v3" data-run-tab="lab">
+                  🧪 3.0
                 </button>
               </div>
 
@@ -309,6 +364,26 @@
                 <button type="button" class="scenario-btn scenario-extreme" data-scenario="lehman_2008">
                   <strong>💥 2008 雷曼海嘯</strong>
                   <span>極限崩盤＋障礙 ⚡</span>
+                </button>
+              </div>
+
+              <!-- 🧪 3.0 狂想快捷面板 -->
+              <div id="panel-mode-lab" class="lab-quick-grid hidden">
+                <button id="btn-lab-quick-live" type="button" class="lab-quick-btn">
+                  <strong>📡 實盤 BTC/ETH</strong>
+                  <span>直連真實即時 K 線</span>
+                </button>
+                <button id="btn-lab-quick-snap" type="button" class="lab-quick-btn">
+                  <strong>📸 截圖/手繪賽道</strong>
+                  <span>套牢線一秒變關卡</span>
+                </button>
+                <button id="btn-lab-quick-open" type="button" class="lab-quick-btn">
+                  <strong>🃏 黑市＆Boss 實驗室</strong>
+                  <span>鮑爾/做空/槓桿/體感</span>
+                </button>
+                <button id="btn-lab-quick-all" type="button" class="lab-quick-btn lab-quick-chaos">
+                  <strong>🔥 18 合一全開狂想</strong>
+                  <span>全奇葩機制同時爆發</span>
                 </button>
               </div>
             </div>
@@ -417,19 +492,22 @@
                 </div>
               </div>
 
-              <div id="lobby-brawl-row" class="lobby-brawl-row">
-                <div>
-                  <div class="brawl-title">⚔️ 互整大亂鬥模式</div>
-                  <div class="brawl-desc">加入「💣 利空炸彈」道具干擾對手，並支援 1~4 表情彈幕</div>
+              <div id="lobby-brawl-row" class="lobby-party-box">
+                <span class="section-label">本局派對玩法模式（房主切換）</span>
+                <div id="lobby-party-modes" class="party-mode-group" role="radiogroup" aria-label="多人派對模式">
+                  <button type="button" class="party-mode-btn active" data-party-mode="brawl">
+                    ⚔️ 互整大亂鬥
+                  </button>
+                  <button type="button" class="party-mode-btn" data-party-mode="copilot">
+                    ⛓️ 雙人連帶船
+                  </button>
+                  <button type="button" class="party-mode-btn" data-party-mode="mole">
+                    🕵️ 內鬼狼人殺
+                  </button>
                 </div>
-                <button
-                  id="btn-lobby-brawl"
-                  class="brawl-toggle-btn active"
-                  type="button"
-                  aria-pressed="true"
-                >
-                  已開啟
-                </button>
+                <div id="lobby-party-desc" class="brawl-desc">
+                  加入「💣 利空炸彈」互整對手、淘汰可玩地下盤口，並支援 1~4 表情彈幕
+                </div>
               </div>
 
               <div class="members-box">
@@ -459,45 +537,310 @@
         </div>
       </section>
 
-      <!-- 人物造型與皮膚衣櫃彈窗 -->
+      <!-- 人物造型與皮膚衣櫃 ＆ 股海總部改裝廠彈窗 -->
       <section id="overlay-skins" class="overlay hidden">
         <div class="modal-card skins-card">
           <div class="modal-header">
-            <div class="brand-badge skin-badge">PILOT WARDROBE // 全免費角色造型庫</div>
-            <h2 class="modal-title">更換人物造型與專屬尾焰</h2>
+            <div class="brand-badge skin-badge">WARDROBE ＆ TYCOON HQ // 造型與總部改裝</div>
+            <h2 class="modal-title">造型衣櫃 ＆ 股海總部</h2>
+            <div class="skins-top-tabs" role="tablist" aria-label="衣櫃與總部分頁">
+              <button type="button" class="skins-top-tab active" data-skins-tab="wardrobe">
+                🎨 人物皮膚
+              </button>
+              <button type="button" class="skins-top-tab" data-skins-tab="hq">
+                🏙️ 總部＆改裝
+              </button>
+            </div>
           </div>
 
           <div class="modal-body">
-            <div class="skin-stage-wrap">
-              <canvas
-                id="skin-stage-canvas"
-                class="skin-stage-canvas"
-                aria-label="造型動態展示台"
-              ></canvas>
-              <button
-                id="btn-skin-test-thrust"
-                class="skin-thrust-btn"
-                type="button"
-                title="按住測試點火噴射效果（也可按住空白鍵）"
-              >
-                🔥 按住點火測試
-              </button>
-              <div class="skin-stage-info">
-                <div class="skin-stage-title-row">
-                  <strong id="skin-detail-name" class="skin-detail-name">🚀 太空交易員</strong>
-                  <span id="skin-detail-flame" class="skin-flame-pill">🔥 橘金烈焰</span>
+            <!-- 分頁 1：人物皮膚 -->
+            <div id="skins-panel-wardrobe">
+              <div class="skin-stage-wrap">
+                <canvas
+                  id="skin-stage-canvas"
+                  class="skin-stage-canvas"
+                  aria-label="造型動態展示台"
+                ></canvas>
+                <button
+                  id="btn-skin-test-thrust"
+                  class="skin-thrust-btn"
+                  type="button"
+                  title="按住測試點火噴射效果（也可按住空白鍵）"
+                >
+                  🔥 按住點火測試
+                </button>
+                <div class="skin-stage-info">
+                  <div class="skin-stage-title-row">
+                    <strong id="skin-detail-name" class="skin-detail-name">🚀 太空交易員</strong>
+                    <span id="skin-detail-flame" class="skin-flame-pill">🔥 橘金烈焰</span>
+                  </div>
+                  <p id="skin-detail-tagline" class="skin-detail-tagline"></p>
                 </div>
-                <p id="skin-detail-tagline" class="skin-detail-tagline"></p>
               </div>
+
+              <div id="skin-grid" class="skin-grid" role="radiogroup" aria-label="人物造型列表"></div>
             </div>
 
-            <div id="skin-grid" class="skin-grid" role="radiogroup" aria-label="人物造型列表"></div>
+            <!-- 分頁 2：股海總部＆火箭改裝廠 -->
+            <div id="skins-panel-hq" class="hq-panel hidden">
+              <div id="hq-summary-card" class="hq-summary-card"></div>
+              <div class="hq-section-title">🏛️ 總部地景擺件（提升離線股息複利）</div>
+              <div id="hq-decor-grid" class="hq-grid"></div>
+              <div class="hq-section-title">🔥 火箭改裝尾焰（純視覺不破公平）</div>
+              <div id="hq-trail-grid" class="hq-grid"></div>
+              <div class="hq-section-title">🔊 引擎改裝音色</div>
+              <div id="hq-sound-grid" class="hq-grid"></div>
+            </div>
           </div>
 
           <div class="btn-row modal-footer-row">
             <button id="btn-skins-done" class="primary-btn" type="button">
               ✓ 裝備完成・返回
             </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3.0 狂想實驗室彈窗（玩法＆派對 / 實盤＆套牢圖 / 體感＆天象） -->
+      <section id="overlay-v3-lab" class="overlay hidden">
+        <div class="modal-card v3-lab-card">
+          <div class="modal-header">
+            <div class="brand-badge purple-badge">STOCK ROCKET 3.0 // 18 合一狂想實驗室</div>
+            <h2 class="modal-title">3.0 狂想實驗室</h2>
+            <div class="v3-lab-tabs" role="tablist" aria-label="實驗室分頁">
+              <button type="button" class="v3-lab-tab active" data-lab-tab="gameplay">
+                🧪 玩法＆派對
+              </button>
+              <button type="button" class="v3-lab-tab" data-lab-tab="market">
+                📡 實盤＆套牢圖
+              </button>
+              <button type="button" class="v3-lab-tab" data-lab-tab="sensors">
+                🎙️ 體感＆天象
+              </button>
+            </div>
+          </div>
+
+          <div class="modal-body">
+            <!-- Tab 1：玩法＆派對 -->
+            <div id="v3-lab-panel-gameplay" class="v3-lab-panel">
+              <div class="v3-section-row">
+                <span class="section-label">自由勾選 3.0 奇葩機制（經典開飛亦會套用）</span>
+                <div class="v3-inline-btns">
+                  <button id="btn-lab-enable-all" type="button" class="v3-mini-btn accent">🔥 一鍵全開</button>
+                  <button id="btn-lab-reset" type="button" class="v3-mini-btn">↺ 恢復預設</button>
+                </div>
+              </div>
+              <div id="v3-toggle-grid" class="v3-toggle-grid">
+                <button type="button" class="v3-toggle-btn" data-lab-key="enablePowellBoss">
+                  <strong>🏦 聯準會鮑爾 Boss</strong><span>鷹鴿嘴砲＋砸麥降息</span>
+                </button>
+                <button type="button" class="v3-toggle-btn" data-lab-key="enableShortInvert">
+                  <strong>🙃 反重力做空世界</strong><span>上下顛倒＋3x 空軍分</span>
+                </button>
+                <button type="button" class="v3-toggle-btn" data-lab-key="enableLeverageSlider">
+                  <strong>⚡ 1x~100x 歐印拉桿</strong><span>Q/E 調倍＋0.5s 滑價</span>
+                </button>
+                <button type="button" class="v3-toggle-btn" data-lab-key="enableEtfFleet">
+                  <strong>🛸 ETF 多火箭分身</strong><span>3 艘同鍵活 1 艘不死</span>
+                </button>
+                <button type="button" class="v3-toggle-btn" data-lab-key="enableEarningsFork">
+                  <strong>🎲 財報盲盒雙岔路</strong><span>50% 反指標天堂地獄</span>
+                </button>
+                <button type="button" class="v3-toggle-btn" data-lab-key="enableRoguelike">
+                  <strong>🃏 黑市 Roguelike</strong><span>每 25s 契約三選一</span>
+                </button>
+                <button type="button" class="v3-toggle-btn" data-lab-key="enableTombstones">
+                  <strong>🪦 韭菜墓碑林</strong><span>賽道遺言踩墳嘲諷</span>
+                </button>
+                <button type="button" class="v3-toggle-btn" data-lab-key="enableAnchorNews">
+                  <strong>📺 台味名嘴快訊</strong><span>即時毒舌＋3s 回放</span>
+                </button>
+                <button type="button" class="v3-toggle-btn" data-lab-key="enableSquawkBox">
+                  <strong>📻 財經對講機</strong><span>快訊播報引發異變</span>
+                </button>
+                <button type="button" class="v3-toggle-btn" data-lab-key="enableMacroWeather">
+                  <strong>🌌 大盤實景天象</strong><span>晴空煙火／賽博暴雨</span>
+                </button>
+              </div>
+
+              <div class="v3-party-demo-box">
+                <span class="section-label">單人立即試玩 3.0 多人派對模式</span>
+                <div class="v3-party-demo-row">
+                  <button id="btn-lab-demo-copilot" type="button" class="v3-demo-btn">
+                    ⛓️ 雙人連帶船試玩
+                  </button>
+                  <button id="btn-lab-demo-mole" type="button" class="v3-demo-btn">
+                    🕵️ 盤中內鬼狼人殺模擬
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 2：實盤＆套牢圖 -->
+            <div id="v3-lab-panel-market" class="v3-lab-panel hidden">
+              <span class="section-label">📡 實盤天梯：選擇真實即時行情賽道</span>
+              <div class="v3-ticker-grid">
+                <button type="button" class="v3-ticker-btn" data-ticker="BTCUSDT">
+                  <strong>₿ BTC/USDT</strong><span>Binance 即時</span>
+                </button>
+                <button type="button" class="v3-ticker-btn" data-ticker="ETHUSDT">
+                  <strong>Ξ ETH/USDT</strong><span>Binance 即時</span>
+                </button>
+                <button type="button" class="v3-ticker-btn" data-ticker="SOLUSDT">
+                  <strong>◎ SOL/USDT</strong><span>高波動即時</span>
+                </button>
+                <button type="button" class="v3-ticker-btn" data-ticker="NVDA">
+                  <strong>🤖 NVDA 輝達</strong><span>AI 盤中波動</span>
+                </button>
+                <button type="button" class="v3-ticker-btn" data-ticker="TSM2330">
+                  <strong>🏭 2330 台積電</strong><span>護國神山盤</span>
+                </button>
+              </div>
+
+              <div class="v3-snap-box">
+                <div class="v3-section-row">
+                  <span class="section-label">📸 套牢照妖鏡：上傳看盤截圖或手繪地獄線</span>
+                  <button id="btn-snap-clear" type="button" class="v3-mini-btn">清除畫布</button>
+                </div>
+                <label class="v3-upload-btn" for="input-snap-chart-file">
+                  📁 上傳看盤 App 截圖（純本機解析不上傳）
+                  <input id="input-snap-chart-file" type="file" accept="image/*" class="hidden" />
+                </label>
+                <canvas id="snap-draw-canvas" class="snap-draw-canvas" width="420" height="140"></canvas>
+                <div id="snap-chart-status" class="v3-snap-status">
+                  在上方畫布由左往右畫一條走勢線，或上傳截圖即時解析套牢點！
+                </div>
+                <div class="v3-party-demo-row">
+                  <button id="btn-snap-launch" type="button" class="primary-btn v3-compact-primary" disabled>
+                    🚀 飛這條地獄線
+                  </button>
+                  <button id="btn-snap-copy-url" type="button" class="secondary-btn v3-compact-sec" disabled>
+                    🔗 複製 ?chart=
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 3：體感＆天象 -->
+            <div id="v3-lab-panel-sensors" class="v3-lab-panel hidden">
+              <div class="v3-sensor-card">
+                <div class="v3-sensor-head">
+                  <div>
+                    <strong>🎙️ 吶喊推力（麥克風聲控）</strong>
+                    <div class="v3-sensor-sub">喊越大聲噴越高，破音觸發「散戶情緒過熱音爆」！</div>
+                  </div>
+                  <button id="btn-sensor-mic" type="button" class="v3-sensor-toggle">未啟用</button>
+                </div>
+                <div class="v3-mic-meter-track">
+                  <div id="sensor-mic-meter-fill" class="v3-mic-meter-fill"></div>
+                </div>
+                <label class="v3-slider-row">
+                  <span>靈敏度（左嘶吼／右輕聲吹氣）</span>
+                  <input id="input-mic-sens" type="range" min="0" max="100" value="65" />
+                </label>
+                <div id="sensor-mic-status" class="v3-sensor-status"></div>
+              </div>
+
+              <div class="v3-sensor-card">
+                <div class="v3-sensor-head">
+                  <div>
+                    <strong>📱 手機陀螺儀傾斜控盤</strong>
+                    <div class="v3-sensor-sub">抬高手機自動點火拉升，貼邊觸發心跳震動！</div>
+                  </div>
+                  <button id="btn-sensor-tilt" type="button" class="v3-sensor-toggle">未啟用</button>
+                </div>
+                <div id="sensor-tilt-status" class="v3-sensor-status"></div>
+              </div>
+
+              <div class="v3-sensor-card">
+                <div class="v3-sensor-head">
+                  <div>
+                    <strong>🗣️ 名嘴＆財經對講機語音播報</strong>
+                    <div class="v3-sensor-sub">開啟瀏覽器中文語音即時播報新聞與嘴砲（預設靜音）</div>
+                  </div>
+                  <button id="btn-sensor-voice" type="button" class="v3-sensor-toggle">已關閉</button>
+                </div>
+              </div>
+
+              <div class="v3-sensor-card">
+                <span class="section-label">🌌 大盤實景天象手動切換</span>
+                <div class="v3-weather-grid">
+                  <button type="button" class="v3-weather-btn active" data-weather="auto">自動天象</button>
+                  <button type="button" class="v3-weather-btn" data-weather="BULL_FIREWORKS">☀️ 晴空煙火</button>
+                  <button type="button" class="v3-weather-btn" data-weather="BEAR_CYBER_STORM">🌧️ 賽博暴雨</button>
+                  <button type="button" class="v3-weather-btn" data-weather="SIDEWAYS_FOG">🌫️ 盤整迷霧</button>
+                  <button type="button" class="v3-weather-btn" data-weather="MANIA_METEORS">🌠 流星雨</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="btn-row modal-footer-row">
+            <button id="btn-lab-start-run" class="primary-btn" type="button">
+              🚀 啟動 3.0 實驗室開飛
+            </button>
+            <button id="btn-v3-lab-close" class="secondary-btn" type="button">關閉</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3.0 黑市 Roguelike 每 25 秒契約三選一彈窗 -->
+      <section id="overlay-roguelike" class="overlay hidden">
+        <div class="modal-card roguelike-card">
+          <div class="modal-header">
+            <div class="brand-badge gold-badge">BLACK MARKET // 黑市契約三選一</div>
+            <h2 class="modal-title">簽署一張荒謬交易契約！</h2>
+            <p class="modal-desc">強化外掛與地獄副作用同時生效，點擊立即續飛</p>
+          </div>
+          <div class="modal-body">
+            <div id="roguelike-choices" class="roguelike-choices"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3.0 盤中內鬼 6 秒緊急股東大會投票彈窗 -->
+      <section id="overlay-mole-meeting" class="overlay hidden">
+        <div class="modal-card compact-card mole-meeting-card">
+          <div class="modal-header">
+            <div class="crash-badge">EMERGENCY MEETING // 緊急股東大會</div>
+            <h2 id="mole-meeting-title" class="modal-title">公投踢出主力內鬼！</h2>
+            <div id="mole-meeting-timer" class="mono mole-meeting-timer">剩餘 6 秒</div>
+          </div>
+          <div class="modal-body">
+            <div id="mole-meeting-list" class="mole-meeting-list"></div>
+          </div>
+          <div class="btn-row modal-footer-row">
+            <button id="btn-mole-vote-skip" class="secondary-btn" type="button">棄權（本輪不踢人）</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3.0 結算影音神器彈窗（3 秒鬼畜回放 / 對帳單 / 違約交割單 / 絕交書 / 珍奶討債書） -->
+      <section id="overlay-v3-media" class="overlay hidden">
+        <div class="modal-card v3-media-card">
+          <div class="modal-header">
+            <div class="brand-badge skin-badge">V3 MEDIA STUDIO // 爆倉快訊與證書</div>
+            <h2 class="modal-title">3.0 結算神器預覽</h2>
+            <div class="v3-media-tabs" role="tablist">
+              <button type="button" class="v3-media-tab active" data-media-tab="replay">🎬 3秒回放</button>
+              <button type="button" class="v3-media-tab" data-media-tab="receipt">🧾 對帳單</button>
+              <button type="button" class="v3-media-tab" data-media-tab="margin_call">⚠️ 違約單</button>
+              <button type="button" class="v3-media-tab hidden" data-media-tab="breakup">💔 絕交書</button>
+              <button type="button" class="v3-media-tab hidden" data-media-tab="boba">🧋 討債書</button>
+            </div>
+          </div>
+          <div class="modal-body share-body">
+            <canvas id="v3-media-canvas" class="v3-media-canvas"></canvas>
+            <p id="v3-media-hint" class="share-status-hint">
+              正在循環播放死前最後 3 秒慢動作鬼畜爆倉快訊！
+            </p>
+          </div>
+          <div class="btn-row modal-footer-row">
+            <button id="btn-v3-media-download" class="primary-btn" type="button">
+              📥 下載圖片 PNG
+            </button>
+            <button id="btn-v3-media-close" class="secondary-btn" type="button">返回結算</button>
           </div>
         </div>
       </section>
@@ -727,6 +1070,28 @@
           </div>
 
           <div class="gameover-footer">
+            <!-- 3.0 韭菜墓碑遺言單行輸入 -->
+            <div id="go-tombstone-row" class="go-tombstone-row">
+              <span class="go-tomb-icon">🪦</span>
+              <input
+                id="input-go-epitaph"
+                class="go-tomb-input"
+                type="text"
+                maxlength="12"
+                placeholder="留 12 字墓碑遺言（例：我以為還會漲）"
+                aria-label="墓碑遺言"
+              />
+              <button id="btn-go-plant-tombstone" class="go-tomb-btn" type="button">立碑</button>
+            </div>
+            <div id="go-tombstone-feedback" class="go-tomb-feedback hidden"></div>
+
+            <!-- 3.0 結算神器列 -->
+            <div id="go-v3-tools-row" class="go-v3-tools-row">
+              <button id="btn-go-replay" class="go-v3-tool-btn" type="button">🎬 3 秒回放</button>
+              <button id="btn-go-receipt" class="go-v3-tool-btn" type="button">🧾 對帳單</button>
+              <button id="btn-go-ghost-link" class="go-v3-tool-btn" type="button">👻 踢館連結</button>
+            </div>
+
             <button id="btn-quiz-revive" class="revive-quiz-btn hidden" type="button">
               <span>🧠 答對 1 題股票知識・免費復活續飛！</span>
               <span class="revive-sub">本局限 1 次</span>
